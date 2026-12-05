@@ -1,0 +1,17 @@
+name: Proje görevi
+description: Faz ve ekip üyesine bağlı geliştirme görevi
+title: "[P?-K?] "
+body:
+  - type: textarea
+    attributes:
+      label: Faz / US / sorumlu / bağımlılık
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Görev ve kabul kriterleri
+    validations:
+      required: true
+  - type: textarea
+    attributes:
+      label: Test planı ve kanıt
