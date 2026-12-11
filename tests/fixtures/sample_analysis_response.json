@@ -1,0 +1,86 @@
+{
+  "analysis_id": "fixture-demo-0001",
+  "image_info": {
+    "format": "JPEG",
+    "width": 640,
+    "height": 480,
+    "file_size_bytes": 124800,
+    "is_animated": false,
+    "frame_analyzed": null,
+    "frame_policy_note": null
+  },
+  "metadata": {
+    "status": "ok",
+    "findings": [
+      {
+        "source": "EXIF",
+        "field": "Software",
+        "value": "SampleSyntheticTool 1.0 (TEST FIXTURE)",
+        "is_ai_tag": true
+      }
+    ],
+    "tag_state": "found",
+    "message": "Örnek fixture: dosya yapısında yapay zekâ / üretim etiketi bulundu.",
+    "error_detail": null
+  },
+  "classical": {
+    "status": "uncertain",
+    "findings": [],
+    "algorithm": "ORB",
+    "keypoint_count": 12,
+    "match_count": 0,
+    "message": "Yetersiz özellik noktası; klasik kopyala-yapıştır analizi belirsiz.",
+    "error_detail": null
+  },
+  "ai_models": [
+    {
+      "name": "model_a_placeholder",
+      "status": "unavailable",
+      "score": null,
+      "label": null,
+      "score_meaning": "0.0–1.0 arası yapay/manipüle olasılık skoru (kesin kanıt değildir).",
+      "threshold": null,
+      "model_version": null,
+      "error_detail": "Faz 0 örnek fixture: model henüz yüklenmedi."
+    },
+    {
+      "name": "model_b_placeholder",
+      "status": "unavailable",
+      "score": null,
+      "label": null,
+      "score_meaning": "0.0–1.0 arası yapay/manipüle olasılık skoru (kesin kanıt değildir).",
+      "threshold": null,
+      "model_version": null,
+      "error_detail": "Faz 0 örnek fixture: model henüz yüklenmedi."
+    }
+  ],
+  "persons": [
+    {
+      "id": 1,
+      "bbox": [120.0, 80.0, 280.0, 420.0],
+      "detection_score": 0.91,
+      "age_estimate": {
+        "estimated_age": 28.0,
+        "range_min": 24,
+        "range_max": 32,
+        "unit": "years"
+      },
+      "age_status": "ok",
+      "face_bbox": [165.0, 95.0, 235.0, 175.0]
+    },
+    {
+      "id": 2,
+      "bbox": [360.0, 110.0, 500.0, 440.0],
+      "detection_score": 0.84,
+      "age_estimate": null,
+      "age_status": "unavailable",
+      "face_bbox": null
+    }
+  ],
+  "person_count": 2,
+  "person_detection_status": "ok",
+  "warnings": [
+    "Örnek Faz 0 kontrat fixture çıktısıdır; gerçek model analizi değildir.",
+    "AI etiketi bulunmaması gerçeklik kanıtı değildir; yaş tahminleri yaklaşıktır ve kimlik/hukuki karar için kullanılmaz."
+  ]
+}
