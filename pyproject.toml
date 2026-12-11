@@ -1,0 +1,26 @@
+[project]
+name = "image-processing-age-estimation"
+version = "1.0.0-k1-rc1"
+description = "Image Processing, Visual Verification, Metadata Analysis, and Age Estimation Web Platform (K1 Core)"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi==0.136.1",
+    "uvicorn==0.46.0",
+    "pydantic==2.13.3",
+    "pillow==12.2.0",
+    "numpy==2.4.6",
+    "python-multipart==0.0.34",
+    "httpx==0.28.1",
+]
+
+[project.optional-dependencies]
+test = [
+    "pytest==9.2.0",
+    "pytest-cov==7.1.0",
+    "selenium==4.55.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra"

@@ -1,0 +1,302 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Faz 0 Wireframe — Görüntü Doğrulama ve Yaş Tahmini (P0-K1)</title>
+  <style>
+    :root {
+      --bg: #f6f7f9;
+      --surface: #ffffff;
+      --border: #d0d7de;
+      --text: #1f2328;
+      --muted: #59636e;
+      --accent: #3b5bdb;
+      --info-bg: #eef2ff;
+      --warn-bg: #fff8e6;
+      --warn-border: #e0b44c;
+      --neutral-badge: #eaeef2;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    .container { max-width: 1120px; margin: 0 auto; padding: 20px 16px 40px; }
+    .wireframe-ribbon {
+      background: #24292f;
+      color: #fff;
+      text-align: center;
+      font-size: 13px;
+      padding: 8px 12px;
+      letter-spacing: 0.2px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      padding-bottom: 16px;
+      border-bottom: 2px dashed var(--border);
+      margin-bottom: 20px;
+    }
+    header h1 { margin: 0; font-size: 22px; }
+    .subtitle { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 600;
+      background: var(--neutral-badge);
+      border: 1px solid var(--border);
+    }
+    .card {
+      background: var(--surface);
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+    }
+    .card h2 {
+      margin: 0 0 10px;
+      font-size: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .upload-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 16px;
+      margin-bottom: 16px;
+    }
+    .dropzone {
+      border: 2px dashed #98a2b3;
+      border-radius: 8px;
+      padding: 24px 16px;
+      text-align: center;
+      background: #fafbfc;
+    }
+    .btn {
+      display: inline-block;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 14px;
+      cursor: not-allowed;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      border-color: var(--accent);
+    }
+    .preview-box {
+      border: 1.5px dashed var(--border);
+      border-radius: 8px;
+      min-height: 150px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: #f1f3f5;
+      color: var(--muted);
+      padding: 12px;
+      text-align: center;
+    }
+    .notice {
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      margin-top: 10px;
+    }
+    .notice-warn { background: var(--warn-bg); border: 1px solid var(--warn-border); }
+    .notice-info { background: var(--info-bg); border: 1px solid #c5d1ff; }
+    .results-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+      margin-top: 16px;
+    }
+    .subcard {
+      border: 1px dashed var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+      margin-bottom: 10px;
+      background: #fcfcfd;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+      margin-top: 8px;
+    }
+    th, td {
+      border: 1px solid var(--border);
+      padding: 6px 8px;
+      text-align: left;
+    }
+    th { background: #f3f4f6; }
+    .bbox-mock {
+      position: relative;
+      height: 140px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #eceff4;
+      margin-bottom: 10px;
+    }
+    .bbox {
+      position: absolute;
+      border: 2px solid #3b5bdb;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 4px;
+      background: rgba(59, 91, 219, 0.08);
+    }
+    footer {
+      margin-top: 24px;
+      padding-top: 12px;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="wireframe-ribbon">
+    FAZ 0 WIREFRAME TASLAĞI (P0-K1) — Gösterilen tüm değerler örnektir; gerçek analiz sonucu değildir.
+  </div>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Görüntü Doğrulama ve Yaş Tahmini</h1>
+        <p class="subtitle">Klasik sahtecilik, AI modelleri, metadata kontrolü ve kişi/yaş tahmini — sonuçlar kesin kanıt değildir.</p>
+      </div>
+      <span class="badge">GET /health: ok (taslak)</span>
+    </header>
+
+    <section class="card">
+      <h2>
+        <span>1. Görüntü Yükleme ve Önizleme (US-01)</span>
+        <span class="badge">JPEG • PNG • GIF | ≤ 10 MB • ≤ 20 MP</span>
+      </h2>
+      <div class="upload-grid">
+        <div class="dropzone">
+          <p><strong>Görüntüyü buraya sürükleyin veya dosya seçin</strong></p>
+          <p style="font-size:13px; color:#59636e;">Dosya formatı uzantıdan değil, içerikten doğrulanır.</p>
+          <div style="display:flex; gap:8px; justify-content:center; margin-top:12px;">
+            <button class="btn" disabled>Dosya Seç</button>
+            <button class="btn btn-primary" disabled>Analizi Başlat</button>
+          </div>
+          <div class="notice notice-info" style="text-align:left;">
+            <strong>Hata durumları:</strong> 400 Bozuk dosya • 413 Boyut/çözünürlük aşımı • 415 Desteklenmeyen format • 500 Beklenmeyen hata
+          </div>
+        </div>
+        <div>
+          <div class="preview-box">
+            <strong>[ Önizleme Alanı ]</strong>
+            <span>Örnek: sample.gif — 640 × 480 px • 124 KB</span>
+          </div>
+          <div class="notice notice-warn">
+            <strong>GIF Politikası:</strong> Çok kareli GIF görüntülerde yalnızca <strong>ilk kare (kare 0)</strong> analiz edilir.
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div class="notice notice-info">
+      <strong>Genel Bilgilendirme:</strong> Skorlar kesin hüküm değildir. Her modül izole çalışır; bir modüldeki hata diğer sonuçları gizlemez.
+    </div>
+
+    <section class="results-grid">
+      <article class="card">
+        <h2>
+          <span>2A. Klasik Sahtecilik (US-02)</span>
+          <span class="badge">Durum: uncertain</span>
+        </h2>
+        <p style="font-size:13px; margin:0 0 8px;"><strong>Algoritma:</strong> ORB / SIFT (Faz 0'da K2 tarafından sabitlenecek)</p>
+        <div class="preview-box" style="min-height:110px;">
+          [ Eşleşme kanıtı / işaretli bölge önizlemesi ]
+        </div>
+        <p style="font-size:13px; color:#59636e; margin-top:8px;">
+          Yetersiz özellik noktası durumunda sistem çökmeden "belirsiz" sonucu gösterir.
+        </p>
+      </article>
+
+      <article class="card">
+        <h2>
+          <span>2B. AI Sahtecilik Modelleri (US-03)</span>
+          <span class="badge">Bağımsız 2 Model</span>
+        </h2>
+        <div class="subcard">
+          <div style="display:flex; justify-content:space-between;">
+            <strong>Model A (örn. CNN adayı)</strong>
+            <span class="badge">status: unavailable</span>
+          </div>
+          <p style="font-size:13px; margin:6px 0 0; color:#59636e;">Skor: — | Etiket: — | Kapsam ve eşik açıklaması burada yer alır.</p>
+        </div>
+        <div class="subcard" style="margin-bottom:0;">
+          <div style="display:flex; justify-content:space-between;">
+            <strong>Model B (örn. ViT adayı)</strong>
+            <span class="badge">status: unavailable</span>
+          </div>
+          <p style="font-size:13px; margin:6px 0 0; color:#59636e;">Bir model hata verirse diğer modelin sonucu korunarak gösterilir.</p>
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>
+          <span>2C. Dosya Metadata &amp; AI Etiketi (US-04)</span>
+          <span class="badge">tag_state: found / not_found / unreadable</span>
+        </h2>
+        <table>
+          <thead>
+            <tr><th>Kaynak</th><th>Alan</th><th>Değer</th><th>AI Etiketi</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>EXIF</td><td>Software</td><td>SampleSyntheticTool (Örnek)</td><td>Evet</td></tr>
+          </tbody>
+        </table>
+        <div class="notice notice-warn">
+          AI etiketi bulunmaması görüntünün gerçek olduğuna dair kanıt değildir. Etiket yokluğu ile okunamayan metadata ayrı durumlar olarak gösterilir.
+        </div>
+      </article>
+
+      <article class="card">
+        <h2>
+          <span>2D. Kişi Sayısı ve Yaklaşık Yaş (US-05 / US-06)</span>
+          <span class="badge">Kişi Sayısı: 2 (hata -> null)</span>
+        </h2>
+        <div class="bbox-mock">
+          <div class="bbox" style="left:16%; top:14%; width:26%; height:72%;">Kişi #1</div>
+          <div class="bbox" style="left:55%; top:20%; width:24%; height:68%;">Kişi #2</div>
+        </div>
+        <table>
+          <thead>
+            <tr><th>Sıra No</th><th>Güven</th><th>Yaklaşık Yaş</th><th>Yaş Durumu</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>#1</td><td>0.91</td><td>~28 (24–32)</td><td>ok</td></tr>
+            <tr><td>#2</td><td>0.84</td><td>Tahmin yok (yüz görünmüyor)</td><td>unavailable</td></tr>
+          </tbody>
+        </table>
+        <p style="font-size:12px; color:#59636e; margin:8px 0 0;">
+          Sıra numaraları geçicidir (kimlik tespiti yapılmaz). Yaş tahmini erişim kontrolü veya hukuki karar için kullanılmaz.
+        </p>
+      </article>
+    </section>
+
+    <footer>
+      Gizlilik: Yüklenen görüntüler varsayılan olarak diskte saklanmaz ve harici servislere gönderilmez. Bu sayfa yalnızca Faz 0 wireframe taslağıdır.
+    </footer>
+  </div>
+</body>
+</html>

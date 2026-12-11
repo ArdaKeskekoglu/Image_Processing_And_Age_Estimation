@@ -1,0 +1,12 @@
+# Phase 0 core application & contract-test dependencies (K1)
+# Note: K2 (forgery/ML) and K3 (person/face/age) model dependencies will be added after team approval in D06/D07/D08.
+fastapi==0.136.1
+uvicorn==0.46.0
+pydantic==2.13.3
+pillow==12.2.0
+numpy==2.4.6
+python-multipart==0.0.34
+httpx==0.28.1
+pytest==9.2.0
+pytest-cov==7.1.0
+selenium==4.55.0

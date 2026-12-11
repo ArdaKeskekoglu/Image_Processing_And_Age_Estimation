@@ -1,0 +1,278 @@
+"""Real-browser Selenium E2E (UI / Black-Box) tests for K1 flows: T01–T04, T09, responsive UI (P5-K1).
+
+Per docs/05-test-ve-kalite.md: Selenium tests serve as UI/black-box verification
+in addition to pytest white-box unit tests (never replacing white-box tests).
+"""
+
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+
+import httpx
+import pytest
+import uvicorn
+from PIL import Image, PngImagePlugin
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options as ChromeOptions
+from selenium.webdriver.common.by import By
+from selenium.webdriver.edge.options import Options as EdgeOptions
+from selenium.webdriver.support import expected_conditions as EC
+from selenium.webdriver.support.ui import WebDriverWait
+
+from backend.app.config import AppSettings
+from backend.app.main import create_app
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _start_live_server(app) -> tuple[str, uvicorn.Server, threading.Thread]:
+    port = _find_free_port()
+    config = uvicorn.Config(app=app, host="127.0.0.1", port=port, log_level="error")
+    server = uvicorn.Server(config)
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+
+    base_url = f"http://127.0.0.1:{port}"
+    deadline = time.monotonic() + 10.0
+    while time.monotonic() < deadline:
+        try:
+            resp = httpx.get(f"{base_url}/health", timeout=0.5)
+            if resp.status_code == 200:
+                return base_url, server, thread
+        except httpx.HTTPError:
+            pass
+        time.sleep(0.1)
+    server.should_exit = True
+    raise RuntimeError("Local test uvicorn server failed to start within 10s.")
+
+
+def _stop_live_server(server: uvicorn.Server, thread: threading.Thread) -> None:
+    server.should_exit = True
+    thread.join(timeout=5.0)
+
+
+@pytest.fixture(scope="module")
+def live_server_url() -> Iterator[str]:
+    url, server, thread = _start_live_server(create_app())
+    try:
+        yield url
+    finally:
+        _stop_live_server(server, thread)
+
+
+@pytest.fixture(scope="module")
+def tight_limit_server_url() -> Iterator[str]:
+    tight_app = create_app(settings=AppSettings(max_file_size_mb=1 / 1024))
+    url, server, thread = _start_live_server(tight_app)
+    try:
+        yield url
+    finally:
+        _stop_live_server(server, thread)
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[webdriver.Remote]:
+    driver = None
+    chrome_err: Exception | None = None
+
+    try:
+        chrome_opts = ChromeOptions()
+        chrome_opts.add_argument("--headless=new")
+        chrome_opts.add_argument("--no-sandbox")
+        chrome_opts.add_argument("--disable-dev-shm-usage")
+        chrome_opts.add_argument("--window-size=1280,900")
+        chrome_opts.page_load_strategy = "eager"
+        driver = webdriver.Chrome(options=chrome_opts)
+    except Exception as exc:
+        chrome_err = exc
+        edge_opts = EdgeOptions()
+        edge_opts.add_argument("--headless=new")
+        edge_opts.add_argument("--no-sandbox")
+        edge_opts.add_argument("--disable-dev-shm-usage")
+        edge_opts.add_argument("--window-size=1280,900")
+        edge_opts.page_load_strategy = "eager"
+        try:
+            driver = webdriver.Edge(options=edge_opts)
+        except Exception as edge_exc:
+            pytest.fail(
+                f"Neither Chrome nor Edge WebDriver could start: Chrome={chrome_err!r}, Edge={edge_exc!r}"
+            )
+
+    try:
+        yield driver
+    finally:
+        driver.quit()
+
+
+def _wait_visible(driver: webdriver.Remote, element_id: str, timeout: float = 12.0):
+    return WebDriverWait(driver, timeout).until(
+        EC.visibility_of_element_located((By.ID, element_id))
+    )
+
+
+def _upload_and_analyze(driver: webdriver.Remote, file_path: Path) -> None:
+    file_input = driver.find_element(By.ID, "fileInput")
+    file_input.send_keys(str(file_path.resolve()))
+    WebDriverWait(driver, 8.0).until(
+        lambda d: d.find_element(By.ID, "analyzeBtn").is_enabled()
+    )
+    analyze_btn = driver.find_element(By.ID, "analyzeBtn")
+    driver.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});", analyze_btn)
+    analyze_btn.click()
+
+
+def test_e2e_health_module_bar_and_disclaimers(
+    browser: webdriver.Remote, live_server_url: str
+) -> None:
+    browser.set_window_size(1280, 900)
+    browser.get(live_server_url)
+
+    WebDriverWait(browser, 10.0).until(
+        lambda d: "ok" in d.find_element(By.ID, "healthBadge").text.lower()
+    )
+    chips = WebDriverWait(browser, 10.0).until(
+        lambda d: d.find_elements(By.CSS_SELECTOR, "#moduleStatusBar .module-chip")
+    )
+    assert len(chips) == 5
+    page_text = browser.find_element(By.TAG_NAME, "body").text.lower()
+    assert "kesin gerçeklik" in page_text
+    assert "diske kaydedilmez" in page_text
+
+
+def test_e2e_t01_jpeg_upload_preview_and_results(
+    browser: webdriver.Remote, live_server_url: str, tmp_path: Path
+) -> None:
+    jpeg_path = tmp_path / "e2e_t01.jpg"
+    Image.new("RGB", (160, 120), color=(45, 95, 165)).save(jpeg_path, format="JPEG")
+
+    browser.set_window_size(1280, 900)
+    browser.get(live_server_url)
+    _upload_and_analyze(browser, jpeg_path)
+
+    _wait_visible(browser, "resultsSection")
+    preview = browser.find_element(By.ID, "previewImage")
+    assert preview.is_displayed()
+    assert "JPEG" in browser.find_element(By.ID, "analysisMetaBadge").text
+    assert "JPEG" in browser.find_element(By.ID, "rawJsonOutput").get_attribute("textContent")
+
+
+def test_e2e_t02_animated_gif_shows_first_frame_notice_and_results(
+    browser: webdriver.Remote, live_server_url: str, tmp_path: Path
+) -> None:
+    gif_path = tmp_path / "e2e_t02_anim.gif"
+    frames = [
+        Image.new("RGB", (96, 72), color=(20, 80, 140)),
+        Image.new("RGB", (96, 72), color=(180, 80, 40)),
+    ]
+    frames[0].save(gif_path, format="GIF", save_all=True, append_images=frames[1:], duration=100, loop=0)
+
+    browser.get(live_server_url)
+    browser.find_element(By.ID, "fileInput").send_keys(str(gif_path.resolve()))
+    gif_notice = _wait_visible(browser, "gifNotice")
+    assert "ilk kare" in gif_notice.text.lower()
+
+    browser.find_element(By.ID, "analyzeBtn").click()
+    _wait_visible(browser, "resultsSection")
+    warnings_text = browser.find_element(By.ID, "warningsList").text.lower()
+    assert "ilk kare" in warnings_text
+
+
+def test_e2e_t03_fake_jpeg_displays_400_error_banner(
+    browser: webdriver.Remote, live_server_url: str, tmp_path: Path
+) -> None:
+    fake_jpg = tmp_path / "e2e_t03_fake.jpg"
+    fake_jpg.write_bytes(b"plain text pretending to be a jpeg")
+
+    browser.get(live_server_url)
+    _upload_and_analyze(browser, fake_jpg)
+
+    err_banner = _wait_visible(browser, "errorBanner")
+    assert "INVALID_IMAGE" in err_banner.text
+    assert "d-none" in browser.find_element(By.ID, "resultsSection").get_attribute("class")
+
+
+def test_e2e_t04_oversized_file_displays_413_error_banner(
+    browser: webdriver.Remote, tight_limit_server_url: str, tmp_path: Path
+) -> None:
+    large_file = tmp_path / "e2e_t04_overlimit.png"
+    large_file.write_bytes(b"\x89PNG" + (b"A" * 3072))
+
+    browser.get(tight_limit_server_url)
+    _upload_and_analyze(browser, large_file)
+
+    err_banner = _wait_visible(browser, "errorBanner")
+    assert "FILE_TOO_LARGE" in err_banner.text
+
+
+def test_e2e_t09_metadata_found_not_found_and_unreadable_in_ui(
+    browser: webdriver.Remote, live_server_url: str, tmp_path: Path
+) -> None:
+    # 1. AI-tagged PNG
+    tagged_path = tmp_path / "e2e_t09_tagged.png"
+    pnginfo = PngImagePlugin.PngInfo()
+    pnginfo.add_text("Software", "Stable Diffusion WebUI")
+    Image.new("RGB", (80, 80), color=(90, 90, 90)).save(tagged_path, format="PNG", pnginfo=pnginfo)
+
+    browser.get(live_server_url)
+    _upload_and_analyze(browser, tagged_path)
+    _wait_visible(browser, "resultsSection")
+    assert "AI etiketi bulundu" in browser.find_element(By.ID, "metadataTagState").text
+    assert len(browser.find_elements(By.CSS_SELECTOR, "#metadataFindingsBody .metadata-ai-row")) >= 1
+
+    # 2. Clean untagged JPEG
+    clean_path = tmp_path / "e2e_t09_clean.jpg"
+    Image.new("RGB", (80, 80), color=(90, 90, 90)).save(clean_path, format="JPEG")
+    _upload_and_analyze(browser, clean_path)
+    WebDriverWait(browser, 10.0).until(
+        lambda d: "Etiket bulunamadı" in d.find_element(By.ID, "metadataTagState").text
+    )
+
+    # 3. Corrupted XMP PNG (unreadable metadata, results screen still renders)
+    broken_xmp_path = tmp_path / "e2e_t09_unreadable.png"
+    bad_info = PngImagePlugin.PngInfo()
+    bad_info.add_text("XML:com.adobe.xmp", "<x:xmpmeta><broken></x:xmpmeta>")
+    Image.new("RGB", (80, 80), color=(90, 90, 90)).save(broken_xmp_path, format="PNG", pnginfo=bad_info)
+    _upload_and_analyze(browser, broken_xmp_path)
+    WebDriverWait(browser, 10.0).until(
+        lambda d: "Metadata okunamadı" in d.find_element(By.ID, "metadataTagState").text
+    )
+    assert browser.find_element(By.ID, "resultsSection").is_displayed()
+
+
+def test_e2e_mobile_responsive_layout_and_clear_reset(
+    browser: webdriver.Remote, live_server_url: str, tmp_path: Path
+) -> None:
+    png_path = tmp_path / "e2e_mobile.png"
+    Image.new("RGB", (120, 90), color=(30, 140, 110)).save(png_path, format="PNG")
+
+    browser.set_window_size(375, 812)
+    browser.get(live_server_url)
+    WebDriverWait(browser, 10.0).until(
+        lambda d: len(d.find_elements(By.CSS_SELECTOR, "#moduleStatusBar .module-chip")) == 5
+    )
+    _upload_and_analyze(browser, png_path)
+    _wait_visible(browser, "resultsSection")
+
+    # Verify zero horizontal overflow on mobile viewport
+    overflow = browser.execute_script(
+        "return document.documentElement.scrollWidth - document.documentElement.clientWidth;"
+    )
+    assert overflow <= 2
+
+    # Clear button resets UI cleanly
+    clear_btn = browser.find_element(By.ID, "clearBtn")
+    browser.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});", clear_btn)
+    clear_btn.click()
+
+    WebDriverWait(browser, 8.0).until(
+        lambda d: "d-none" in d.find_element(By.ID, "resultsSection").get_attribute("class")
+    )
+    assert not browser.find_element(By.ID, "analyzeBtn").is_enabled()
