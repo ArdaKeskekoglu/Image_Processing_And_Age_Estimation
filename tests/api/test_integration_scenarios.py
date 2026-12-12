@@ -36,8 +36,14 @@ def _make_ai_tagged_png(size: tuple[int, int] = (320, 240)) -> bytes:
     return buf.getvalue()
 
 
+def _missing_optional_modules(name: str):
+    raise ModuleNotFoundError(name=name)
+
+
 def test_get_modules_default_phase3_status() -> None:
-    client = TestClient(create_app())
+    # Isolate mock-fallback API contract test from optional K2/K3 packages present in repo
+    registry = ServiceRegistry.build(module_importer=_missing_optional_modules)
+    client = TestClient(create_app(analysis_service=AnalysisService(registry=registry)))
     resp = client.get("/api/modules")
     assert resp.status_code == 200
     parsed = ModulesStatusResponse.model_validate(resp.json())

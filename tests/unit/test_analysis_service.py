@@ -7,6 +7,7 @@ import io
 from PIL import Image
 
 from backend.app.mocks import MockMetadataAnalyzer
+from backend.app.registry import ServiceRegistry
 from backend.app.services import ETHICAL_DISCLAIMER, MOCK_MODE_WARNING_PREFIX, AnalysisService
 from backend.schemas.analysis import (
     AIModelResult,
@@ -32,8 +33,13 @@ def _gif_bytes() -> bytes:
     return buf.getvalue()
 
 
+def _missing_optional_modules(name: str):
+    raise ModuleNotFoundError(name=name)
+
+
 def test_default_service_runs_real_metadata_and_transparent_mocks() -> None:
-    service = AnalysisService()
+    # Isolate mock-fallback service test from optional K2/K3 packages present in repo
+    service = AnalysisService(registry=ServiceRegistry.build(module_importer=_missing_optional_modules))
     health = service.health()
     assert health.status == "ok"
     assert health.modules["validation"] == ModuleStatus.OK

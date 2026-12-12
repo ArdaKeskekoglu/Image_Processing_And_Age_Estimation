@@ -1,6 +1,7 @@
 """K3 resmi STD test senaryoları (T10, T11, T12) gerçek model doğrulamaları."""
 
 import importlib.util
+import os
 from pathlib import Path
 
 import numpy as np
@@ -16,17 +17,29 @@ from backend.person_age.service import PersonAgeService
 _ULTRALYTICS_SPEC = importlib.util.find_spec("ultralytics")
 _ORT_SPEC = importlib.util.find_spec("onnxruntime")
 
-_YOLO_WEIGHT = Path("models/yolov8n.pt")
-_YUNET_WEIGHT = Path("models/face_detection_yunet_2023mar.onnx")
-_AGE_WEIGHT = Path("models/age_googlenet.onnx")
+
+def _resolve_weight(filename: str) -> Path:
+    env_dir = os.getenv("PERSON_AGE_MODELS_DIR")
+    candidates = [
+        *( [Path(env_dir) / filename] if env_dir else [] ),
+        Path.home() / ".cache" / "k3_person_age_models" / filename,
+        Path("models") / filename,
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return candidates[0]
 
 
 def _std_service() -> tuple[PersonAgeService, Path]:
-    """Yerel K3 ağırlıklarıyla gerçek servis örneği döndürür."""
+    """Yerel/önbellek K3 ağırlıklarıyla gerçek servis örneği döndürür."""
     # Eksik ağırlık varsa ağ indirmesi yapmadan testi atlar
     if _ULTRALYTICS_SPEC is None or _ULTRALYTICS_SPEC.origin is None or _ORT_SPEC is None:
         pytest.skip("ultralytics veya onnxruntime kurulu değil.")
-    for weight in (_YOLO_WEIGHT, _YUNET_WEIGHT, _AGE_WEIGHT):
+    yolo_w = _resolve_weight("yolov8n.pt")
+    yunet_w = _resolve_weight("face_detection_yunet_2023mar.onnx")
+    age_w = _resolve_weight("age_googlenet.onnx")
+    for weight in (yolo_w, yunet_w, age_w):
         if not weight.exists():
             pytest.skip(f"STD testi için yerel ağırlık bulunamadı: {weight}")
     # Temiz test başlangıcı için Singleton önbelleği sıfırlanır
@@ -35,9 +48,9 @@ def _std_service() -> tuple[PersonAgeService, Path]:
     return (
         PersonAgeService(
             config=PersonAgeConfig(
-                person_model_path=str(_YOLO_WEIGHT),
-                face_model_path=str(_YUNET_WEIGHT),
-                age_model_path=str(_AGE_WEIGHT),
+                person_model_path=str(yolo_w),
+                face_model_path=str(yunet_w),
+                age_model_path=str(age_w),
             )
         ),
         Path(_ULTRALYTICS_SPEC.origin).parent / "assets",
