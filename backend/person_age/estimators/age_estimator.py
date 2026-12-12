@@ -5,7 +5,7 @@ from typing import Any
 
 import numpy as np
 
-from backend.person_age.config import PersonAgeConfig
+from backend.person_age.config import PersonAgeConfig, resolve_model_weight_path
 from backend.person_age.model_registry import ModelRegistry
 from backend.person_age.schemas import AgeEstimate, BoundingBox
 
@@ -86,11 +86,11 @@ class OnnxAgeEstimator:
         self._registry = registry or ModelRegistry()
 
     def resolve_weight_path(self) -> Path:
-        """Yapılandırma veya yerel `models/` klasöründen ONNX yaş modeli yolunu döner."""
-        # Özel dosya yolu tanımlıysa öncelik ona verilir
-        if self._config.age_model_path:
-            return Path(self._config.age_model_path)
-        return Path("models") / self._config.age_model_name
+        """Yapılandırma, repo dışı önbellek veya yerel `models/` klasöründen ONNX yaş modeli yolunu döner."""
+        return resolve_model_weight_path(
+            self._config.age_model_name,
+            self._config.age_model_path,
+        )
 
     def _load_session(self) -> Any:
         """ONNX Runtime oturumunu tembel biçimde başlatır."""

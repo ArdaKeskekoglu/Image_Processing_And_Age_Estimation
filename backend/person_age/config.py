@@ -1,6 +1,26 @@
 """Kişi tespiti ve yaş tahmini için yapılandırma ayarları."""
 
+import os
 from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_EXTERNAL_MODELS_DIR = Path.home() / ".cache" / "k3_person_age_models"
+
+
+def resolve_model_weight_path(filename: str, configured_path: str | None = None) -> Path:
+    """Özel yol, ortam değişkeni, repo dışı önbellek ve yerel `models/` sırasıyla ağırlık yolunu çözer."""
+    if configured_path:
+        return Path(configured_path)
+    env_dir = os.getenv("PERSON_AGE_MODELS_DIR")
+    candidates = [
+        *([Path(env_dir) / filename] if env_dir else []),
+        DEFAULT_EXTERNAL_MODELS_DIR / filename,
+        Path("models") / filename,
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return Path("models") / filename
 
 
 @dataclass(frozen=True)

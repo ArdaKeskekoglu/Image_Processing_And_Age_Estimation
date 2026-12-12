@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from backend.person_age.config import PersonAgeConfig
+from backend.person_age.config import PersonAgeConfig, resolve_model_weight_path
 from backend.person_age.geometry import clip_box_to_image
 from backend.person_age.model_registry import ModelRegistry
 from backend.person_age.schemas import PersonDetection
@@ -68,13 +68,13 @@ class YOLOv8PersonDetector:
         self._registry = registry or ModelRegistry()
 
     def _resolve_weight_source(self) -> str:
-        """Özel yol yoksa yerel `models/` klasöründeki ağırlığı önceliklendirir."""
-        if self._config.person_model_path:
-            return self._config.person_model_path
-        # Yerel models/ klasörü varsa internet gerektirmeden oradan yüklenir
-        local_weight = Path("models") / self._config.person_model_name
-        if local_weight.exists():
-            return str(local_weight)
+        """Özel yol, repo dışı önbellek veya yerel `models/` klasöründeki ağırlığı önceliklendirir."""
+        resolved = resolve_model_weight_path(
+            self._config.person_model_name,
+            self._config.person_model_path,
+        )
+        if self._config.person_model_path or resolved.exists():
+            return str(resolved)
         return self._config.person_model_name
 
     def _load_model(self) -> Any:

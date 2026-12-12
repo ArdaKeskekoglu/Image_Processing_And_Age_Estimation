@@ -1,6 +1,7 @@
 """Gerçek YOLOv8n modeliyle 0, 2 ve çok kişili sayım entegrasyon testleri (Adım 1B)."""
 
 import importlib.util
+import os
 from pathlib import Path
 
 import numpy as np
@@ -12,19 +13,32 @@ from backend.person_age.model_registry import ModelRegistry
 from backend.person_age.schemas import AgeStatus, ModuleStatus
 from backend.person_age.service import PersonAgeService
 
-# Testler yalnızca ultralytics ve yerel ağırlık dosyası mevcutsa çalıştırılır
+# Testler yalnızca ultralytics ve yerel/önbellek ağırlık dosyası mevcutsa çalıştırılır
 _ULTRALYTICS_SPEC = importlib.util.find_spec("ultralytics")
-_LOCAL_WEIGHT = Path("models/yolov8n.pt")
+
+
+def _resolve_weight(filename: str) -> Path:
+    env_dir = os.getenv("PERSON_AGE_MODELS_DIR")
+    candidates = [
+        *( [Path(env_dir) / filename] if env_dir else [] ),
+        Path.home() / ".cache" / "k3_person_age_models" / filename,
+        Path("models") / filename,
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return candidates[0]
 
 
 def _require_local_weight() -> tuple[Path, Path]:
-    """Yerel YOLOv8n ağırlığı ve paket örnekleri yoksa testi atlar."""
+    """Yerel/önbellek YOLOv8n ağırlığı ve paket örnekleri yoksa testi atlar."""
     # Çevrimdışı ortamlarda beklenmeyen ağ indirmesi tetiklenmemelidir
     if _ULTRALYTICS_SPEC is None or _ULTRALYTICS_SPEC.origin is None:
         pytest.skip("ultralytics kurulu değil; gerçek YOLO testi atlandı.")
-    if not _LOCAL_WEIGHT.exists():
-        pytest.skip("models/yolov8n.pt bulunamadı; gerçek YOLO testi atlandı.")
-    return _LOCAL_WEIGHT, Path(_ULTRALYTICS_SPEC.origin).parent / "assets"
+    weight = _resolve_weight("yolov8n.pt")
+    if not weight.exists():
+        pytest.skip(f"yolov8n.pt bulunamadı ({weight}); gerçek YOLO testi atlandı.")
+    return weight, Path(_ULTRALYTICS_SPEC.origin).parent / "assets"
 
 
 def _assert_boxes_in_bounds(
