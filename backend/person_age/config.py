@@ -25,6 +25,9 @@ class PersonAgeConfig:
     face_model_path: str | None = None
     age_model_name: str = "age_googlenet.onnx"
     age_model_path: str | None = None
+    # Yerel ViT yaş sınıflandırıcı klasörü mevcutsa ONNX yerine öncelikli kullanılır
+    vit_age_model_dir: str = "vit-age-classifier"
+    vit_age_model_path: str | None = None
 
     # Kutu gürültüsü, minimum yüz kırpım boyutu ve çevre payı ayarları
     min_box_size_px: float = 2.0

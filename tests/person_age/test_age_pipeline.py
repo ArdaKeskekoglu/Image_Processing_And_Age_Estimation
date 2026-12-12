@@ -246,3 +246,38 @@ def test_build_age_estimate_clamps_range_bounds() -> None:
     assert adult.range == "25-35"
     assert elderly.value == 110
     assert elderly.range == "105-110"
+
+
+def test_vit_age_estimator_weighted_prediction(tmp_path) -> None:
+    """ViT yaş tahmincisi 9 sınıf olasılığından beklenen tam yaş ve aralık üretir."""
+    import torch
+
+    from backend.person_age.estimators.age_estimator import ViTAgeEstimator
+    from backend.person_age.model_registry import ModelRegistry
+
+    # Sahte işlemci ve 20-29 sınıfına yüksek ağırlık veren sahte ViT modeli hazırlanır
+    class _FakeProcessor:
+        def __call__(self, images, return_tensors="pt"):
+            return {"pixel_values": torch.zeros((1, 3, 224, 224))}
+
+    class _FakeModel:
+        def __call__(self, **kwargs):
+            # İndeks 3 ('20-29', orta nokta 24.5) baskın olacak şekilde logit üretilir
+            logits = torch.tensor([[-10.0, -10.0, -10.0, 10.0, -10.0, -10.0, -10.0, -10.0, -10.0]])
+            return type("Out", (), {"logits": logits})()
+
+    registry = ModelRegistry()
+    registry.clear()
+    vit_dir = tmp_path / "vit-age-classifier"
+    vit_dir.mkdir()
+    # Singleton önbelleğe sahte (processor, model) çifti yerleştirilir
+    registry.get_or_load(f"age_vit:{vit_dir}", lambda: (_FakeProcessor(), _FakeModel()))
+
+    config = PersonAgeConfig(vit_age_model_path=str(vit_dir))
+    est = ViTAgeEstimator(config=config, registry=registry).estimate(
+        np.zeros((64, 64, 3), dtype=np.uint8)
+    )
+    # Orta nokta 24.5 yuvarlanınca 24 veya 25, aralığı ise ±5 yıl olmalıdır
+    assert 24 <= est.value <= 25
+    assert est.range == f"{est.value - 5}-{est.value + 5}"
+    registry.clear()
