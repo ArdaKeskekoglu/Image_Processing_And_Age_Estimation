@@ -1,7 +1,6 @@
 """Kişi tespit kutularını filtreleme, kırpma ve YOLOv8 strateji sınıfı."""
 
 from collections.abc import Iterable
-from pathlib import Path
 from typing import Any
 
 import numpy as np
