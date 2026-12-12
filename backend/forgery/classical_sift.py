@@ -71,6 +71,41 @@ def _points_to_bbox(
     return (wx1, wy1, wx2, wy2)
 
 
+def _select_best_pair_for_keypoint(
+    q_idx: int,
+    keypoints: tuple,
+    candidates: list,
+    *,
+    min_spatial_dist: float,
+    ratio_threshold: float,
+) -> tuple[tuple[int, int], float] | None:
+    """Select one non-self, spatially separated, Lowe-ratio-verified match for keypoint q_idx."""
+    qx, qy = keypoints[q_idx].pt
+    valid: list[tuple[int, float]] = []
+    for match in candidates:
+        t_idx = match.trainIdx
+        if t_idx == q_idx:
+            continue
+        tx, ty = keypoints[t_idx].pt
+        if math.hypot(qx - tx, qy - ty) < min_spatial_dist:
+            continue
+        valid.append((t_idx, float(match.distance)))
+        if len(valid) == 2:
+            break
+
+    if not valid:
+        return None
+    best_idx, best_dist = valid[0]
+    if len(valid) == 2:
+        second_dist = valid[1][1]
+        if second_dist > 0.0 and best_dist >= ratio_threshold * second_dist:
+            return None
+
+    bx, by = keypoints[best_idx].pt
+    pair = (q_idx, best_idx) if (qx, qy) <= (bx, by) else (best_idx, q_idx)
+    return pair, best_dist
+
+
 def _filter_non_self_matches(
     keypoints: tuple,
     knn_matches: list,
@@ -86,40 +121,143 @@ def _filter_non_self_matches(
     """
     dedup: dict[tuple[int, int], float] = {}
     for q_idx, candidates in enumerate(knn_matches):
-        qx, qy = keypoints[q_idx].pt
-        valid: list[tuple[int, float]] = []
-        for match in candidates:
-            t_idx = match.trainIdx
-            if t_idx == q_idx:
-                continue
-            tx, ty = keypoints[t_idx].pt
-            if math.hypot(qx - tx, qy - ty) < min_spatial_dist:
-                continue
-            valid.append((t_idx, float(match.distance)))
-            if len(valid) == 2:
-                break
-
-        if not valid:
+        selected = _select_best_pair_for_keypoint(
+            q_idx,
+            keypoints,
+            candidates,
+            min_spatial_dist=min_spatial_dist,
+            ratio_threshold=ratio_threshold,
+        )
+        if selected is None:
             continue
-        best_idx, best_dist = valid[0]
-        if len(valid) == 2:
-            second_dist = valid[1][1]
-            if second_dist > 0.0 and best_dist >= ratio_threshold * second_dist:
-                continue
-
-        # Order pair deterministically by spatial position (left-to-right, top-to-bottom)
-        # so source->target pairs share a consistent direction for affine RANSAC.
-        bx, by = keypoints[best_idx].pt
-        if (qx, qy) <= (bx, by):
-            pair = (q_idx, best_idx)
-        else:
-            pair = (best_idx, q_idx)
-
+        pair, best_dist = selected
         prev = dedup.get(pair)
         if prev is None or best_dist < prev:
             dedup[pair] = best_dist
 
     return [(a, b, dist) for (a, b), dist in sorted(dedup.items())]
+
+
+def _build_pair_findings(
+    *,
+    pair_index: int,
+    inlier_count: int,
+    inlier_ratio: float,
+    src_work_bbox: tuple[float, float, float, float],
+    dst_work_bbox: tuple[float, float, float, float],
+    loaded: LoadedImage,
+    max_region_pairs: int,
+) -> list[ClassicalFinding]:
+    """Convert one verified working-space copy-move pair into two ClassicalFinding items."""
+    src_orig_bbox = map_bbox_to_original(src_work_bbox, loaded)
+    dst_orig_bbox = map_bbox_to_original(dst_work_bbox, loaded)
+    confidence = round(
+        min(0.95, 0.40 + 0.40 * inlier_ratio + 0.005 * min(inlier_count, 30)),
+        2,
+    )
+    pair_label = f"Çift #{pair_index}" if max_region_pairs > 1 else "Çift"
+    return [
+        ClassicalFinding(
+            description=(
+                f"SIFT geometrik tutarlı kopya bölge {pair_label}-A "
+                f"({inlier_count} RANSAC inlier eşleşmesi; tekrarlayan doğal "
+                "dokularla karışabilir, kesin sahtecilik kanıtı değildir)."
+            ),
+            bbox=src_orig_bbox,
+            match_count=inlier_count,
+            confidence=confidence,
+        ),
+        ClassicalFinding(
+            description=(
+                f"SIFT geometrik tutarlı kopya bölge {pair_label}-B "
+                f"({inlier_count} RANSAC inlier eşleşmesi; "
+                f"{pair_label}-A ile eşleşen olası kopya alan)."
+            ),
+            bbox=dst_orig_bbox,
+            match_count=inlier_count,
+            confidence=confidence,
+        ),
+    ]
+
+
+def _extract_geometric_findings(
+    *,
+    cv2_mod,
+    keypoints: tuple,
+    filtered_pairs: list[tuple[int, int, float]],
+    loaded: LoadedImage,
+    min_spatial_dist: float,
+    cfg: SiftCopyMoveConfig,
+    started: float,
+) -> tuple[list[ClassicalFinding], int, int, bool]:
+    """Run iterative affine RANSAC to extract up to max_region_pairs copy-move findings.
+
+    Returns (findings, pair_count, total_inliers, timed_out_without_findings).
+    """
+    remaining_pairs = list(filtered_pairs)
+    findings: list[ClassicalFinding] = []
+    total_inliers = 0
+    pair_index = 0
+
+    while (
+        pair_index < cfg.max_region_pairs
+        and len(remaining_pairs) >= cfg.min_matches_for_geometry
+    ):
+        if (time.perf_counter() - started) > cfg.time_budget_seconds:
+            return findings, pair_index, total_inliers, not findings
+
+        src_pts = np.array([keypoints[a].pt for a, _, _ in remaining_pairs], dtype=np.float32)
+        dst_pts = np.array([keypoints[b].pt for _, b, _ in remaining_pairs], dtype=np.float32)
+        matrix, inlier_mask = cv2_mod.estimateAffinePartial2D(
+            src_pts,
+            dst_pts,
+            method=cv2_mod.RANSAC,
+            ransacReprojThreshold=cfg.ransac_reproj_threshold,
+            maxIters=2000,
+            confidence=0.99,
+        )
+        if matrix is None or inlier_mask is None:
+            break
+
+        inliers = inlier_mask.ravel().astype(bool)
+        inlier_count = int(np.sum(inliers))
+        inlier_ratio = inlier_count / float(len(remaining_pairs))
+        if inlier_count < cfg.min_inliers or inlier_ratio < cfg.min_inlier_ratio:
+            break
+
+        inlier_src = src_pts[inliers]
+        inlier_dst = dst_pts[inliers]
+        remaining_pairs = [
+            pair for pair, is_inlier in zip(remaining_pairs, inliers) if not is_inlier
+        ]
+
+        centroid_dist = float(math.hypot(*(np.mean(inlier_src, axis=0) - np.mean(inlier_dst, axis=0))))
+        src_work_bbox = _points_to_bbox(inlier_src, loaded, cfg.bbox_padding_px)
+        dst_work_bbox = _points_to_bbox(inlier_dst, loaded, cfg.bbox_padding_px)
+        src_span = max(src_work_bbox[2] - src_work_bbox[0], src_work_bbox[3] - src_work_bbox[1])
+        dst_span = max(dst_work_bbox[2] - dst_work_bbox[0], dst_work_bbox[3] - dst_work_bbox[1])
+        if (
+            centroid_dist < min_spatial_dist
+            or src_span < cfg.min_region_span_px
+            or dst_span < cfg.min_region_span_px
+        ):
+            continue
+
+        pair_index += 1
+        total_inliers += inlier_count
+        findings.extend(
+            _build_pair_findings(
+                pair_index=pair_index,
+                inlier_count=inlier_count,
+                inlier_ratio=inlier_ratio,
+                src_work_bbox=src_work_bbox,
+                dst_work_bbox=dst_work_bbox,
+                loaded=loaded,
+                max_region_pairs=cfg.max_region_pairs,
+            )
+        )
+
+    return findings, pair_index, total_inliers, False
 
 
 class SiftCopyMoveAnalyzer:
@@ -163,8 +301,9 @@ class SiftCopyMoveAnalyzer:
                 error_detail=f"{type(exc).__name__}: {exc}",
             )
 
-        sift = cv2.SIFT_create(nfeatures=cfg.max_features)
-        keypoints, descriptors = sift.detectAndCompute(loaded.gray, None)
+        keypoints, descriptors = cv2.SIFT_create(nfeatures=cfg.max_features).detectAndCompute(
+            loaded.gray, None
+        )
         kp_count = len(keypoints) if keypoints is not None else 0
 
         if kp_count < cfg.min_keypoints or descriptors is None or len(descriptors) < cfg.min_keypoints:
@@ -191,10 +330,9 @@ class SiftCopyMoveAnalyzer:
                 message="Klasik SIFT analizi zaman bütçesine ulaştı; sonuç belirsiz bırakıldı.",
             )
 
-        matcher = cv2.BFMatcher(cv2.NORM_L2, crossCheck=False)
-        k_val = min(cfg.knn_k, kp_count)
-        knn_matches = matcher.knnMatch(descriptors, descriptors, k=k_val)
-
+        knn_matches = cv2.BFMatcher(cv2.NORM_L2, crossCheck=False).knnMatch(
+            descriptors, descriptors, k=min(cfg.knn_k, kp_count)
+        )
         min_spatial_dist = max(
             cfg.min_spatial_distance_px,
             min(loaded.work_width, loaded.work_height) * cfg.min_spatial_distance_ratio,
@@ -220,109 +358,23 @@ class SiftCopyMoveAnalyzer:
                 ),
             )
 
-        remaining_pairs = list(filtered_pairs)
-        findings: list[ClassicalFinding] = []
-        total_inliers = 0
-        pair_index = 0
-
-        while (
-            pair_index < cfg.max_region_pairs
-            and len(remaining_pairs) >= cfg.min_matches_for_geometry
-        ):
-            if (time.perf_counter() - started) > cfg.time_budget_seconds:
-                if not findings:
-                    return ClassicalResult(
-                        status=ModuleStatus.UNCERTAIN,
-                        findings=[],
-                        algorithm=self.algorithm_name,
-                        keypoint_count=kp_count,
-                        match_count=candidate_match_count,
-                        message="Klasik SIFT analizi geometrik doğrulama sırasında zaman bütçesine ulaştı.",
-                    )
-                break
-
-            src_pts = np.array([keypoints[a].pt for a, _, _ in remaining_pairs], dtype=np.float32)
-            dst_pts = np.array([keypoints[b].pt for _, b, _ in remaining_pairs], dtype=np.float32)
-
-            matrix, inlier_mask = cv2.estimateAffinePartial2D(
-                src_pts,
-                dst_pts,
-                method=cv2.RANSAC,
-                ransacReprojThreshold=cfg.ransac_reproj_threshold,
-                maxIters=2000,
-                confidence=0.99,
-            )
-
-            if matrix is None or inlier_mask is None:
-                break
-
-            inliers = inlier_mask.ravel().astype(bool)
-            inlier_count = int(np.sum(inliers))
-            inlier_ratio = inlier_count / float(len(remaining_pairs))
-
-            if inlier_count < cfg.min_inliers or inlier_ratio < cfg.min_inlier_ratio:
-                break
-
-            inlier_src = src_pts[inliers]
-            inlier_dst = dst_pts[inliers]
-
-            src_centroid = np.mean(inlier_src, axis=0)
-            dst_centroid = np.mean(inlier_dst, axis=0)
-            centroid_dist = float(math.hypot(*(src_centroid - dst_centroid)))
-
-            src_work_bbox = _points_to_bbox(inlier_src, loaded, cfg.bbox_padding_px)
-            dst_work_bbox = _points_to_bbox(inlier_dst, loaded, cfg.bbox_padding_px)
-
-            src_span = max(src_work_bbox[2] - src_work_bbox[0], src_work_bbox[3] - src_work_bbox[1])
-            dst_span = max(dst_work_bbox[2] - dst_work_bbox[0], dst_work_bbox[3] - dst_work_bbox[1])
-
-            # Remove consumed inlier pairs before checking next potential copy-move pair
-            remaining_pairs = [
-                pair for pair, is_inlier in zip(remaining_pairs, inliers) if not is_inlier
-            ]
-
-            if (
-                centroid_dist < min_spatial_dist
-                or src_span < cfg.min_region_span_px
-                or dst_span < cfg.min_region_span_px
-            ):
-                continue
-
-            pair_index += 1
-            total_inliers += inlier_count
-            src_orig_bbox = map_bbox_to_original(src_work_bbox, loaded)
-            dst_orig_bbox = map_bbox_to_original(dst_work_bbox, loaded)
-
-            # Conservative bounded confidence signal (never presented as certainty)
-            confidence = round(
-                min(0.95, 0.40 + 0.40 * inlier_ratio + 0.005 * min(inlier_count, 30)),
-                2,
-            )
-            pair_label = f"Çift #{pair_index}" if cfg.max_region_pairs > 1 else "Çift"
-
-            findings.extend(
-                [
-                    ClassicalFinding(
-                        description=(
-                            f"SIFT geometrik tutarlı kopya bölge {pair_label}-A "
-                            f"({inlier_count} RANSAC inlier eşleşmesi; tekrarlayan doğal "
-                            "dokularla karışabilir, kesin sahtecilik kanıtı değildir)."
-                        ),
-                        bbox=src_orig_bbox,
-                        match_count=inlier_count,
-                        confidence=confidence,
-                    ),
-                    ClassicalFinding(
-                        description=(
-                            f"SIFT geometrik tutarlı kopya bölge {pair_label}-B "
-                            f"({inlier_count} RANSAC inlier eşleşmesi; "
-                            f"{pair_label}-A ile eşleşen olası kopya alan)."
-                        ),
-                        bbox=dst_orig_bbox,
-                        match_count=inlier_count,
-                        confidence=confidence,
-                    ),
-                ]
+        findings, pair_index, total_inliers, timed_out = _extract_geometric_findings(
+            cv2_mod=cv2,
+            keypoints=keypoints,
+            filtered_pairs=filtered_pairs,
+            loaded=loaded,
+            min_spatial_dist=min_spatial_dist,
+            cfg=cfg,
+            started=started,
+        )
+        if timed_out:
+            return ClassicalResult(
+                status=ModuleStatus.UNCERTAIN,
+                findings=[],
+                algorithm=self.algorithm_name,
+                keypoint_count=kp_count,
+                match_count=candidate_match_count,
+                message="Klasik SIFT analizi geometrik doğrulama sırasında zaman bütçesine ulaştı.",
             )
 
         if not findings:

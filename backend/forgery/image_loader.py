@@ -34,6 +34,35 @@ class LoadedImage:
     frame_analyzed: int | None
 
 
+def _resize_if_needed(
+    rgb_img: Image.Image,
+    max_analysis_dim: int,
+) -> tuple[Image.Image, int, int]:
+    """Downscale image preserving aspect ratio when its longest edge exceeds max_analysis_dim."""
+    orig_w, orig_h = rgb_img.size
+    longest_edge = max(orig_w, orig_h)
+    if longest_edge <= max_analysis_dim:
+        return rgb_img, orig_w, orig_h
+    ratio = max_analysis_dim / float(longest_edge)
+    work_w = max(1, int(round(orig_w * ratio)))
+    work_h = max(1, int(round(orig_h * ratio)))
+    return rgb_img.resize((work_w, work_h), Image.Resampling.LANCZOS), work_w, work_h
+
+
+def _validate_decoded_dimensions(
+    orig_w: int,
+    orig_h: int,
+    image_info: ImageInfo | None,
+) -> None:
+    if orig_w <= 0 or orig_h <= 0:
+        raise ImageLoadError(f"Invalid image dimensions: {orig_w}x{orig_h}")
+    if image_info is not None and (image_info.width != orig_w or image_info.height != orig_h):
+        raise ImageLoadError(
+            f"Decoded dimensions ({orig_w}x{orig_h}) do not match "
+            f"ImageInfo ({image_info.width}x{image_info.height})."
+        )
+
+
 def load_image_for_forgery(
     image_bytes: bytes,
     image_info: ImageInfo | None = None,
@@ -61,27 +90,9 @@ def load_image_for_forgery(
 
             rgb_img = img.convert("RGB")
             orig_w, orig_h = rgb_img.size
-            if orig_w <= 0 or orig_h <= 0:
-                raise ImageLoadError(f"Invalid image dimensions: {orig_w}x{orig_h}")
+            _validate_decoded_dimensions(orig_w, orig_h, image_info)
 
-            if image_info is not None and (
-                image_info.width != orig_w or image_info.height != orig_h
-            ):
-                raise ImageLoadError(
-                    f"Decoded dimensions ({orig_w}x{orig_h}) do not match "
-                    f"ImageInfo ({image_info.width}x{image_info.height})."
-                )
-
-            longest_edge = max(orig_w, orig_h)
-            if longest_edge > max_analysis_dim:
-                ratio = max_analysis_dim / float(longest_edge)
-                work_w = max(1, int(round(orig_w * ratio)))
-                work_h = max(1, int(round(orig_h * ratio)))
-                work_img = rgb_img.resize((work_w, work_h), Image.Resampling.LANCZOS)
-            else:
-                work_w, work_h = orig_w, orig_h
-                work_img = rgb_img
-
+            work_img, work_w, work_h = _resize_if_needed(rgb_img, max_analysis_dim)
             rgb_array = np.asarray(work_img, dtype=np.uint8)
             gray_array = np.asarray(work_img.convert("L"), dtype=np.uint8)
     except ImageLoadError:
@@ -89,8 +100,6 @@ def load_image_for_forgery(
     except _DECODE_ERRORS as exc:
         raise ImageLoadError(f"Failed to decode image bytes: {type(exc).__name__}") from exc
 
-    scale_x = work_w / float(orig_w)
-    scale_y = work_h / float(orig_h)
     return LoadedImage(
         rgb=rgb_array,
         gray=gray_array,
@@ -98,8 +107,8 @@ def load_image_for_forgery(
         original_height=orig_h,
         work_width=work_w,
         work_height=work_h,
-        scale_x=scale_x,
-        scale_y=scale_y,
+        scale_x=work_w / float(orig_w),
+        scale_y=work_h / float(orig_h),
         detected_format=detected_format or "UNKNOWN",
         frame_analyzed=frame_analyzed,
     )

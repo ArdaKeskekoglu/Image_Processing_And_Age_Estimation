@@ -202,23 +202,41 @@ class HuggingFaceAIForgeryAnalyzer:
         """Number of times underlying model loading was attempted (for concurrency tests)."""
         return self._load_count
 
-    def _ensure_loaded(self) -> tuple[Any | None, Any | None, ModuleStatus | None, str | None]:
-        """Thread-safe single-load initializer; caches loaded model or terminal load failure."""
+    def _get_cached_state(self) -> tuple[Any | None, Any | None, ModuleStatus | None, str | None] | None:
+        """Return already-initialized artifacts or cached terminal load error, else None."""
         if self._model is not None and self._processor is not None:
             return self._processor, self._model, None, None
         if self._cached_status is not None:
             return None, None, self._cached_status, self._cached_error_detail
+        return None
+
+    def _build_failure_result(self, status: ModuleStatus, error_detail: str) -> AIModelResult:
+        """Build a contract-compliant failure/unavailable AIModelResult (score=None, label=None)."""
+        return AIModelResult(
+            name=self.model_name,
+            status=status,
+            score=None,
+            label=None,
+            score_meaning=self.spec.score_meaning,
+            threshold=self.spec.provisional_high_threshold,
+            model_version=self.spec.model_version,
+            error_detail=error_detail,
+        )
+
+    def _ensure_loaded(self) -> tuple[Any | None, Any | None, ModuleStatus | None, str | None]:
+        """Thread-safe single-load initializer; caches loaded model or terminal load failure."""
+        cached = self._get_cached_state()
+        if cached is not None:
+            return cached
 
         with self._lock:
-            if self._model is not None and self._processor is not None:
-                return self._processor, self._model, None, None
-            if self._cached_status is not None:
-                return None, None, self._cached_status, self._cached_error_detail
+            cached = self._get_cached_state()
+            if cached is not None:
+                return cached
 
             self._load_count += 1
             try:
                 processor, model = self._loader(self.spec)
-                # Validate expected class label exists in actual config.json
                 id2label = getattr(getattr(model, "config", None), "id2label", None)
                 if not isinstance(id2label, dict) or not id2label:
                     raise ValueError("Loaded model config is missing id2label mapping.")
@@ -241,15 +259,9 @@ class HuggingFaceAIForgeryAnalyzer:
         """Run isolated offline CPU inference for one independent AI forgery model."""
         processor, model, fail_status, fail_detail = self._ensure_loaded()
         if fail_status is not None or processor is None or model is None:
-            return AIModelResult(
-                name=self.model_name,
-                status=fail_status or ModuleStatus.ERROR,
-                score=None,
-                label=None,
-                score_meaning=self.spec.score_meaning,
-                threshold=self.spec.provisional_high_threshold,
-                model_version=self.spec.model_version,
-                error_detail=fail_detail or "model_not_initialized",
+            return self._build_failure_result(
+                fail_status or ModuleStatus.ERROR,
+                fail_detail or "model_not_initialized",
             )
 
         try:
@@ -260,15 +272,9 @@ class HuggingFaceAIForgeryAnalyzer:
             )
             pil_rgb = Image.fromarray(loaded.rgb, mode="RGB")
         except ImageLoadError as exc:
-            return AIModelResult(
-                name=self.model_name,
-                status=ModuleStatus.ERROR,
-                score=None,
-                label=None,
-                score_meaning=self.spec.score_meaning,
-                threshold=self.spec.provisional_high_threshold,
-                model_version=self.spec.model_version,
-                error_detail=f"image_decode_error:{type(exc).__name__}",
+            return self._build_failure_result(
+                ModuleStatus.ERROR,
+                f"image_decode_error:{type(exc).__name__}",
             )
 
         try:
@@ -292,15 +298,9 @@ class HuggingFaceAIForgeryAnalyzer:
                 error_detail=None,
             )
         except Exception as exc:
-            return AIModelResult(
-                name=self.model_name,
-                status=ModuleStatus.ERROR,
-                score=None,
-                label=None,
-                score_meaning=self.spec.score_meaning,
-                threshold=self.spec.provisional_high_threshold,
-                model_version=self.spec.model_version,
-                error_detail=f"inference_error:{type(exc).__name__}",
+            return self._build_failure_result(
+                ModuleStatus.ERROR,
+                f"inference_error:{type(exc).__name__}",
             )
 
 
