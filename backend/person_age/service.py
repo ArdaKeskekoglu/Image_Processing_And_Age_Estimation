@@ -16,6 +16,7 @@ from backend.person_age.detectors.person_detector import (
 )
 from backend.person_age.estimators.age_estimator import (
     OnnxAgeEstimator,
+    ViTAgeEstimator,
     crop_face_with_margin,
 )
 from backend.person_age.geometry import compute_scaled_size, scale_box_to_original
@@ -156,10 +157,14 @@ class PersonAgeService:
         return candidate if candidate.resolve_weight_path().exists() else None
 
     def _default_age_estimator(self) -> AgeEstimator | None:
-        """Yerel ONNX yaş ağırlığı mevcutsa varsayılan yaş tahmincisini döndürür."""
-        candidate = OnnxAgeEstimator(config=self._config)
+        """Yerel ViT veya ONNX yaş ağırlığı mevcutsa varsayılan yaş tahmincisini döndürür."""
+        # Öncelik daha yüksek doğruluklu yerel ViT modeline verilir
+        vit_candidate = ViTAgeEstimator(config=self._config)
+        if vit_candidate.resolve_model_dir().exists():
+            return vit_candidate
+        onnx_candidate = OnnxAgeEstimator(config=self._config)
         # Ağırlık yoksa yaş alanı kontrollü biçimde UNAVAILABLE döner
-        return candidate if candidate.resolve_weight_path().exists() else None
+        return onnx_candidate if onnx_candidate.resolve_weight_path().exists() else None
 
     def _detect_faces_safe(
         self,

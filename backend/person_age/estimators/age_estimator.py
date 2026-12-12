@@ -20,6 +20,18 @@ ADIENCE_AGE_BRACKETS: tuple[tuple[str, int], ...] = (
     ("48-53", 50),
     ("60+", 68),
 )
+# `nateraw/vit-age-classifier` modelinin 9 yaş sınıfı ve beklenen değer orta noktaları
+VIT_AGE_BRACKETS: tuple[tuple[str, float], ...] = (
+    ("0-2", 1.0),
+    ("3-9", 6.0),
+    ("10-19", 14.5),
+    ("20-29", 24.5),
+    ("30-39", 34.5),
+    ("40-49", 44.5),
+    ("50-59", 54.5),
+    ("60-69", 64.5),
+    ("70+", 78.0),
+)
 # Adience/ImageNet BGR kanal ortalamaları
 _GOOGLENET_BGR_MEAN = np.array([104.0, 117.0, 123.0], dtype=np.float32)
 
@@ -135,3 +147,69 @@ class OnnxAgeEstimator:
 
         # Tek skaler çıktı veren alternatif ONNX modelleri için ortak dönüştürücü kullanılır
         return build_age_estimate(float(raw[0]))
+
+
+class ViTAgeEstimator:
+    """Yerel ViT (`nateraw/vit-age-classifier`) modeliyle yaş tahmini yapan Strategy sınıfı."""
+
+    def __init__(
+        self,
+        config: PersonAgeConfig | None = None,
+        registry: ModelRegistry | None = None,
+    ) -> None:
+        """Yapılandırma ve merkezi Singleton önbelleği ile başlatır."""
+        self._config = config or PersonAgeConfig()
+        # Ağır ViT ağırlıkları uygulama boyunca yalnızca bir kez belleğe alınır
+        self._registry = registry or ModelRegistry()
+
+    def resolve_model_dir(self) -> Path:
+        """Yapılandırma veya yerel `models/` klasöründen ViT model dizinini döner."""
+        if self._config.vit_age_model_path:
+            return Path(self._config.vit_age_model_path)
+        return Path("models") / self._config.vit_age_model_dir
+
+    def _load_bundle(self) -> tuple[Any, Any]:
+        """Yerel ViT işlemcisi ve sınıflandırma modelini ağ erişimi olmadan yükler."""
+        try:
+            from transformers import ViTForImageClassification, ViTImageProcessor
+        except ImportError as exc:
+            raise RuntimeError(
+                "transformers paketi kurulu değil; ViT yaş tahmini yapılamıyor."
+            ) from exc
+
+        # Model klasörünün diskte varlığı doğrulanır
+        model_dir = self.resolve_model_dir()
+        if not model_dir.exists():
+            raise RuntimeError(f"ViT yaş modeli klasörü bulunamadı: {model_dir}")
+
+        # Yalnızca yerel dosyalar okunarak işlem sırasında dış ağ isteği engellenir
+        processor = ViTImageProcessor.from_pretrained(str(model_dir), local_files_only=True)
+        model = ViTForImageClassification.from_pretrained(str(model_dir), local_files_only=True)
+        model.eval()
+        return processor, model
+
+    def estimate(self, face_crop_rgb: np.ndarray) -> AgeEstimate:
+        """Kırpılmış RGB yüz görüntüsünden softmax beklenen değeriyle yaş ve aralık üretir."""
+        import torch
+        from PIL import Image
+
+        # İşlemci ve model Singleton önbellek üzerinden yeniden kullanılır
+        model_dir = self.resolve_model_dir()
+        processor, model = self._registry.get_or_load(f"age_vit:{model_dir}", self._load_bundle)
+
+        # NumPy dizisi uint8 RGB PIL görüntüsüne çevrilir
+        uint8_rgb = np.clip(face_crop_rgb, 0, 255).astype(np.uint8, copy=False)
+        pil_image = Image.fromarray(uint8_rgb, mode="RGB")
+        inputs = processor(images=pil_image, return_tensors="pt")
+
+        # Gradyan hesabı kapatılarak CPU çıkarımı hızlandırılır
+        with torch.no_grad():
+            logits = model(**inputs).logits
+            probs = torch.softmax(logits, dim=-1).squeeze(0).cpu().numpy()
+
+        # Sınıf olasılıkları orta noktalarla ağırlıklandırılarak sürekli tam yaş hesaplanır
+        if probs.size != len(VIT_AGE_BRACKETS):
+            raise RuntimeError(f"Beklenmeyen ViT yaş sınıf sayısı: {probs.size}")
+        midpoints = np.array([item[1] for item in VIT_AGE_BRACKETS], dtype=np.float64)
+        expected_age = float(np.sum(probs * midpoints))
+        return build_age_estimate(expected_age, margin_years=5)
