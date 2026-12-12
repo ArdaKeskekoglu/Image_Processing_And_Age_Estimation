@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 from types import SimpleNamespace
 
@@ -63,8 +64,13 @@ def test_default_registry_uses_real_k1_and_mock_k2_k3() -> None:
 
 
 def test_registry_partial_real_discovery_with_present_k3_and_mock_k2() -> None:
-    # Real default discovery finds merged K3 (person_age) while K2 factories remain isolated
-    registry = ServiceRegistry.build()
+    # Deterministically isolate partial real discovery (K3 real, K2 missing -> mock)
+    def _only_k3_importer(name: str):
+        if name == "backend.person_age":
+            return importlib.import_module(name)
+        raise ModuleNotFoundError(name=name)
+
+    registry = ServiceRegistry.build(module_importer=_only_k3_importer)
     by_key = {d.key: d for d in registry.descriptors}
 
     assert by_key["validation"].mode == "real"
@@ -73,6 +79,19 @@ def test_registry_partial_real_discovery_with_present_k3_and_mock_k2() -> None:
     assert by_key["person_age"].status == ModuleStatus.OK
     assert by_key["classical"].mode == "mock"
     assert by_key["ai_models"].mode == "mock"
+
+
+def test_registry_default_real_discovery_finds_k1_k2_k3() -> None:
+    # Default discovery finds real K1, K2 (classical + ai_models), and K3 (person_age)
+    registry = ServiceRegistry.build()
+    by_key = {d.key: d for d in registry.descriptors}
+
+    for key in ("validation", "metadata", "classical", "ai_models", "person_age"):
+        assert by_key[key].mode == "real"
+        assert by_key[key].status == ModuleStatus.OK
+
+    service = AnalysisService(registry=registry)
+    assert service.has_mock_modules is False
 
 
 def test_registry_discovers_k2_and_k3_factories_when_present() -> None:

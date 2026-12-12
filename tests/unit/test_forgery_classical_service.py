@@ -252,6 +252,6 @@ def test_factory_protocol_and_package_export_isolation() -> None:
     assert isinstance(analyzer, ClassicalForgeryAnalyzer)
     assert analyzer.algorithm_name == "SIFT"
 
-    # Phase 2 isolation rule: not yet exported from backend.forgery.__init__
-    assert not hasattr(forgery_pkg, "create_classical_analyzer")
-    assert not hasattr(forgery_pkg, "create_ai_analyzers")
+    # K2 activation: both factory functions are exported from backend.forgery.__init__
+    assert callable(getattr(forgery_pkg, "create_classical_analyzer", None))
+    assert callable(getattr(forgery_pkg, "create_ai_analyzers", None))

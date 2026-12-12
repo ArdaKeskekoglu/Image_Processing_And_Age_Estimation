@@ -162,9 +162,9 @@ def test_unit_inference_runtime_error_and_corrupt_image_isolated() -> None:
 
 
 def test_unit_package_export_isolation_preserved() -> None:
-    # Phase 3 isolation rule: neither factory is exported from backend.forgery.__init__ yet
-    assert not hasattr(forgery_pkg, "create_classical_analyzer")
-    assert not hasattr(forgery_pkg, "create_ai_analyzers")
+    # K2 activation: both factories are exported from backend.forgery.__init__
+    assert callable(getattr(forgery_pkg, "create_classical_analyzer", None))
+    assert callable(getattr(forgery_pkg, "create_ai_analyzers", None))
 
 
 # ---------------------------------------------------------------------------

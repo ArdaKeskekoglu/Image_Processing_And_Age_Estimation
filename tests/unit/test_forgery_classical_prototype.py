@@ -298,11 +298,11 @@ def test_large_image_runtime_and_memory_within_limits() -> None:
 
 
 def test_phase1_does_not_break_k1_default_registry_mock_behavior_and_works_when_injected() -> None:
-    # Default registry must still keep K2 in mock mode during Phase 1
+    # Default registry now discovers real K2 factories automatically
     default_registry = ServiceRegistry.build()
     by_key = {d.key: d for d in default_registry.descriptors}
-    assert by_key["classical"].mode == "mock"
-    assert by_key["ai_models"].mode == "mock"
+    assert by_key["classical"].mode == "real"
+    assert by_key["ai_models"].mode == "real"
 
     # When explicitly injected into K1 AnalysisService, full AnalysisResponse validates cleanly
     img = _make_copy_move_scene(seed=505)
