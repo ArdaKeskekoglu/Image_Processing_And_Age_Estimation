@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from backend.person_age.config import PersonAgeConfig
+from backend.person_age.config import PersonAgeConfig, resolve_model_weight_path
 from backend.person_age.geometry import clip_box_to_image
 from backend.person_age.model_registry import ModelRegistry
 from backend.person_age.schemas import FaceDetection
@@ -62,11 +62,11 @@ class YuNetFaceDetector:
         self._registry = registry or ModelRegistry()
 
     def resolve_weight_path(self) -> Path:
-        """Yapılandırma veya yerel `models/` klasöründen YuNet ONNX yolunu döner."""
-        # Özel yol verilmişse onu, yoksa varsayılan yerel klasörü kullan
-        if self._config.face_model_path:
-            return Path(self._config.face_model_path)
-        return Path("models") / self._config.face_model_name
+        """Yapılandırma, repo dışı önbellek veya yerel `models/` klasöründen YuNet ONNX yolunu döner."""
+        return resolve_model_weight_path(
+            self._config.face_model_name,
+            self._config.face_model_path,
+        )
 
     def _load_detector(self) -> Any:
         """OpenCV YuNet dedektörünü tembel biçimde oluşturur."""

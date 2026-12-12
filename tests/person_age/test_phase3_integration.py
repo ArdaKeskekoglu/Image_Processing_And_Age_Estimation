@@ -1,6 +1,7 @@
 """Yüksek çözünürlük ters kutu dönüşümü ve gerçek GIF ilk kare entegrasyon testleri (Adım 3B)."""
 
 import importlib.util
+import os
 from io import BytesIO
 from pathlib import Path
 
@@ -12,29 +13,41 @@ from backend.person_age.model_registry import ModelRegistry
 from backend.person_age.schemas import AgeEstimate, AgeStatus, ModuleStatus
 from backend.person_age.service import PersonAgeService
 
-# Testler yalnızca gerçek paketler ve yerel ağırlıklar mevcutsa çalışır
+# Testler yalnızca gerçek paketler ve yerel/önbellek ağırlıklar mevcutsa çalışır
 _ULTRALYTICS_SPEC = importlib.util.find_spec("ultralytics")
 _ORT_SPEC = importlib.util.find_spec("onnxruntime")
 
-_YOLO_WEIGHT = Path("models/yolov8n.pt")
-_YUNET_WEIGHT = Path("models/face_detection_yunet_2023mar.onnx")
-_AGE_WEIGHT = Path("models/age_googlenet.onnx")
+
+def _resolve_weight(filename: str) -> Path:
+    env_dir = os.getenv("PERSON_AGE_MODELS_DIR")
+    candidates = [
+        *( [Path(env_dir) / filename] if env_dir else [] ),
+        Path.home() / ".cache" / "k3_person_age_models" / filename,
+        Path("models") / filename,
+    ]
+    for path in candidates:
+        if path.is_file():
+            return path
+    return candidates[0]
 
 
 def _require_phase3_config(max_side: int = 1280) -> tuple[PersonAgeConfig, Path]:
-    """Yerel ağırlıklar yoksa testi ağ indirmesi yapmadan atlar."""
+    """Yerel/önbellek ağırlıklar yoksa testi ağ indirmesi yapmadan atlar."""
     # Çevrimdışı ortamlarda beklenmeyen indirme tetiklenmemelidir
     if _ULTRALYTICS_SPEC is None or _ULTRALYTICS_SPEC.origin is None or _ORT_SPEC is None:
         pytest.skip("ultralytics veya onnxruntime kurulu değil.")
-    for weight in (_YOLO_WEIGHT, _YUNET_WEIGHT, _AGE_WEIGHT):
+    yolo_w = _resolve_weight("yolov8n.pt")
+    yunet_w = _resolve_weight("face_detection_yunet_2023mar.onnx")
+    age_w = _resolve_weight("age_googlenet.onnx")
+    for weight in (yolo_w, yunet_w, age_w):
         if not weight.exists():
             pytest.skip(f"Yerel ağırlık bulunamadı: {weight}")
     # Yerel YOLO, YuNet ve age_googlenet yollarıyla yapılandırma döner
     return (
         PersonAgeConfig(
-            person_model_path=str(_YOLO_WEIGHT),
-            face_model_path=str(_YUNET_WEIGHT),
-            age_model_path=str(_AGE_WEIGHT),
+            person_model_path=str(yolo_w),
+            face_model_path=str(yunet_w),
+            age_model_path=str(age_w),
             max_inference_side=max_side,
         ),
         Path(_ULTRALYTICS_SPEC.origin).parent / "assets",
