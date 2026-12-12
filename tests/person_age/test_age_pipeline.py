@@ -277,7 +277,7 @@ def test_vit_age_estimator_weighted_prediction(tmp_path) -> None:
     est = ViTAgeEstimator(config=config, registry=registry).estimate(
         np.zeros((64, 64, 3), dtype=np.uint8)
     )
-    # Orta nokta 24.5 yuvarlanınca 24 veya 25, aralığı ise ±3 yıl olmalıdır
+    # Orta nokta 24.5 yuvarlanınca 24 veya 25, aralığı ise ±5 yıl olmalıdır
     assert 24 <= est.value <= 25
-    assert est.range == f"{est.value - 3}-{est.value + 3}"
+    assert est.range == f"{est.value - 5}-{est.value + 5}"
     registry.clear()

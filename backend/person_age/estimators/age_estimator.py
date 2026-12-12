@@ -212,4 +212,4 @@ class ViTAgeEstimator:
             raise RuntimeError(f"Beklenmeyen ViT yaş sınıf sayısı: {probs.size}")
         midpoints = np.array([item[1] for item in VIT_AGE_BRACKETS], dtype=np.float64)
         expected_age = float(np.sum(probs * midpoints))
-        return build_age_estimate(expected_age, margin_years=3)
+        return build_age_estimate(expected_age, margin_years=5)
