@@ -48,16 +48,22 @@ def _make_copy_move_png_bytes() -> bytes:
     return buf.getvalue()
 
 
+def _missing_other_modules(name: str):
+    raise ModuleNotFoundError(name=name)
+
+
 def test_real_models_api_integration_with_sift_and_two_ai_models(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    # Isolate K2 SIFT+AI integration test from K3 package presence/weights
     registry = ServiceRegistry.build(
+        module_importer=_missing_other_modules,
         classical_analyzer=create_classical_analyzer(),
         ai_analyzers=create_ai_analyzers(),
     )
     service = AnalysisService(settings=AppSettings(module_timeout_seconds=30.0), registry=registry)
     client = TestClient(create_app(analysis_service=service))
 
-    # /api/modules shows K1 + K2 (classical + ai_models) as real, K3 still mock
+    # /api/modules shows K1 + K2 (classical + ai_models) as real, K3 mock in isolated mode
     mod_resp = client.get("/api/modules")
     assert mod_resp.status_code == 200
     parsed_mods = ModulesStatusResponse.model_validate(mod_resp.json())
@@ -126,3 +132,21 @@ def test_real_models_partial_ai_failure_preserves_second_model_sift_and_metadata
     assert by_name["vit_nyuad_ai_detector"].status in (ModuleStatus.OK, ModuleStatus.UNCERTAIN)
     assert by_name["vit_nyuad_ai_detector"].score is not None
     assert 0.0 <= by_name["vit_nyuad_ai_detector"].score <= 1.0
+
+
+def test_api_modules_with_injected_k2_and_real_k3_discovery() -> None:
+    # Real discovery picks up merged K3 while K2 SIFT+AI are injected
+    registry = ServiceRegistry.build(
+        classical_analyzer=create_classical_analyzer(),
+        ai_analyzers=create_ai_analyzers(),
+    )
+    client = TestClient(create_app(analysis_service=AnalysisService(registry=registry)))
+    parsed_mods = ModulesStatusResponse.model_validate(client.get("/api/modules").json())
+    by_key = {m.key: m for m in parsed_mods.modules}
+
+    assert parsed_mods.has_mock_modules is False
+    assert by_key["validation"].mode == "real"
+    assert by_key["metadata"].mode == "real"
+    assert by_key["classical"].mode == "real"
+    assert by_key["ai_models"].mode == "real"
+    assert by_key["person_age"].mode == "real"

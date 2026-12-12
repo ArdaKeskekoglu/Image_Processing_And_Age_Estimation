@@ -45,8 +45,13 @@ class _StubPersonAge:
         return PersonAgeOutput(status=ModuleStatus.OK, persons=[], person_count=0)
 
 
+def _missing_optional_modules(name: str):
+    raise ModuleNotFoundError(name=name)
+
+
 def test_default_registry_uses_real_k1_and_mock_k2_k3() -> None:
-    registry = ServiceRegistry.build()
+    # Isolate mock-fallback verification from optional K2/K3 packages present in repo
+    registry = ServiceRegistry.build(module_importer=_missing_optional_modules)
     by_key = {d.key: d for d in registry.descriptors}
 
     assert by_key["validation"].mode == "real"
@@ -55,6 +60,19 @@ def test_default_registry_uses_real_k1_and_mock_k2_k3() -> None:
     assert by_key["classical"].status == ModuleStatus.UNAVAILABLE
     assert by_key["ai_models"].mode == "mock"
     assert by_key["person_age"].mode == "mock"
+
+
+def test_registry_partial_real_discovery_with_present_k3_and_mock_k2() -> None:
+    # Real default discovery finds merged K3 (person_age) while K2 factories remain isolated
+    registry = ServiceRegistry.build()
+    by_key = {d.key: d for d in registry.descriptors}
+
+    assert by_key["validation"].mode == "real"
+    assert by_key["metadata"].mode == "real"
+    assert by_key["person_age"].mode == "real"
+    assert by_key["person_age"].status == ModuleStatus.OK
+    assert by_key["classical"].mode == "mock"
+    assert by_key["ai_models"].mode == "mock"
 
 
 def test_registry_discovers_k2_and_k3_factories_when_present() -> None:

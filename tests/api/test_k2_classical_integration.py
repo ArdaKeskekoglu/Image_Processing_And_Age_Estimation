@@ -21,13 +21,21 @@ from backend.forgery.classical_sift import create_classical_analyzer
 from backend.schemas.analysis import AnalysisResponse, ClassicalResult, ImageInfo, ModuleStatus
 
 
+def _missing_other_modules(name: str):
+    raise ModuleNotFoundError(name=name)
+
+
 def _build_k2_injected_client(
     *,
     classical_analyzer=None,
     timeout_seconds: float = 30.0,
 ) -> TestClient:
     analyzer = classical_analyzer if classical_analyzer is not None else create_classical_analyzer()
-    registry = ServiceRegistry.build(classical_analyzer=analyzer)
+    # Keep K2 classical API tests deterministic and independent of K3 package presence/weights
+    registry = ServiceRegistry.build(
+        module_importer=_missing_other_modules,
+        classical_analyzer=analyzer,
+    )
     settings = AppSettings(module_timeout_seconds=timeout_seconds)
     service = AnalysisService(settings=settings, registry=registry)
     return TestClient(create_app(settings=settings, analysis_service=service))
@@ -81,9 +89,20 @@ def test_api_modules_reports_real_classical_k2_and_mock_remaining() -> None:
     assert by_key["classical"].mode == "real"
     assert by_key["classical"].status == ModuleStatus.OK
     assert "SIFT" in (by_key["classical"].detail or "")
-    # AI models (Faz 3) and K3 remain transparently mock
+    # AI models (Faz 3) and K3 remain transparently mock in isolated K2 classical test
     assert by_key["ai_models"].mode == "mock"
     assert by_key["person_age"].mode == "mock"
+
+
+def test_api_modules_with_injected_k2_classical_and_real_k3_discovery() -> None:
+    registry = ServiceRegistry.build(classical_analyzer=create_classical_analyzer())
+    client = TestClient(create_app(analysis_service=AnalysisService(registry=registry)))
+    parsed = ModulesStatusResponse.model_validate(client.get("/api/modules").json())
+    by_key = {m.key: m for m in parsed.modules}
+
+    assert by_key["classical"].mode == "real"
+    assert by_key["person_age"].mode == "real"
+    assert by_key["ai_models"].mode == "mock"
 
 
 def test_std_us02_api_copy_move_positive_real_sift_no_mock() -> None:
