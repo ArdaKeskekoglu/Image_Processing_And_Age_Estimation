@@ -102,7 +102,7 @@ def test_api_modules_with_injected_k2_classical_and_real_k3_discovery() -> None:
 
     assert by_key["classical"].mode == "real"
     assert by_key["person_age"].mode == "real"
-    assert by_key["ai_models"].mode == "mock"
+    assert by_key["ai_models"].mode == "real"
 
 
 def test_std_us02_api_copy_move_positive_real_sift_no_mock() -> None:

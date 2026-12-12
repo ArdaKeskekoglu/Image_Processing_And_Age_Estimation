@@ -10,6 +10,7 @@ from PIL import Image, PngImagePlugin
 
 from backend.app.config import AppSettings
 from backend.app.main import create_app
+from backend.app.registry import ServiceRegistry
 from backend.app.services import AnalysisService
 from backend.schemas.analysis import (
     AnalysisResponse,
@@ -61,6 +62,10 @@ def test_t01_valid_jpeg_upload_and_no_disk_persistence() -> None:
     uploads_dir = Path("uploads")
     had_uploads_dir = uploads_dir.exists()
 
+    modules_resp = client.get("/api/modules")
+    assert modules_resp.status_code == 200
+    has_mock_modules = any(m["mode"] == "mock" for m in modules_resp.json()["modules"])
+
     resp = client.post(
         "/api/analyze",
         files={"file": ("sample.jpg", _make_bytes("JPEG", (100, 80)), "image/jpeg")},
@@ -70,7 +75,24 @@ def test_t01_valid_jpeg_upload_and_no_disk_persistence() -> None:
     assert parsed.image_info.format == "JPEG"
     assert parsed.image_info.width == 100
     assert parsed.image_info.height == 80
-    assert any("mock" in w.lower() for w in parsed.warnings)
+    if has_mock_modules:
+        assert any("mock" in w.lower() for w in parsed.warnings)
+    else:
+        assert not any("mock" in w.lower() for w in parsed.warnings)
+
+    # Verify mock warning IS emitted when optional K2/K3 modules are unavailable
+    def _missing_optional(name: str):
+        raise ModuleNotFoundError(name=name)
+
+    mock_registry = ServiceRegistry.build(module_importer=_missing_optional)
+    mock_client = TestClient(create_app(analysis_service=AnalysisService(registry=mock_registry)))
+    mock_resp = mock_client.post(
+        "/api/analyze",
+        files={"file": ("sample.jpg", _make_bytes("JPEG", (100, 80)), "image/jpeg")},
+    )
+    assert mock_resp.status_code == 200
+    mock_parsed = AnalysisResponse.model_validate(mock_resp.json())
+    assert any("mock" in w.lower() for w in mock_parsed.warnings)
 
     if not had_uploads_dir:
         assert not uploads_dir.exists()
