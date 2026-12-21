@@ -2,23 +2,24 @@
   "use strict";
 
   const MAX_RECOMMENDED_BYTES = 10 * 1024 * 1024;
+  const VALID_DETAIL_KEYS = new Set(["forgery", "ai", "metadata", "person"]);
 
   const STATUS_LABELS = {
-    ok: "Tamamlandı (ok)",
-    uncertain: "Belirsiz (uncertain)",
-    unavailable: "Mevcut değil (unavailable)",
-    error: "Hata (error)",
+    ok: "Tamamlandı",
+    uncertain: "Belirsiz",
+    unavailable: "Yapılamadı",
+    error: "Hata",
   };
 
   const MODE_LABELS = {
-    real: "Hazır (Gerçek)",
-    mock: "Mock (Bağlı değil)",
-    error: "Başlatma hatası",
+    real: "Hazır",
+    mock: "Bağlı değil",
+    error: "Hata",
   };
 
   const TAG_STATE_LABELS = {
     found: "AI etiketi bulundu",
-    not_found: "Etiket bulunamadı (kanıt değil)",
+    not_found: "Etiket bulunamadı",
     unreadable: "Metadata okunamadı",
   };
 
@@ -29,6 +30,11 @@
     moduleStatusBar: document.getElementById("moduleStatusBar"),
     refreshStatusBtn: document.getElementById("refreshStatusBtn"),
     uploadSection: document.getElementById("uploadSection"),
+    reportSection: document.getElementById("reportSection"),
+    detailSection: document.getElementById("detailSection"),
+    reportThumb: document.getElementById("reportThumb"),
+    reportThumbFallback: document.getElementById("reportThumbFallback"),
+    newAnalysisBtn: document.getElementById("newAnalysisBtn"),
     dropzone: document.getElementById("dropzone"),
     fileInput: document.getElementById("fileInput"),
     selectFileBtn: document.getElementById("selectFileBtn"),
@@ -52,23 +58,41 @@
     warningsSection: document.getElementById("warningsSection"),
     analysisMetaBadge: document.getElementById("analysisMetaBadge"),
     warningsList: document.getElementById("warningsList"),
-    resultsSection: document.getElementById("resultsSection"),
+    overallStatusDot: document.getElementById("overallStatusDot"),
+    overallStatusLabel: document.getElementById("overallStatusLabel"),
+    overallHeadline: document.getElementById("overallHeadline"),
+    overallSubtext: document.getElementById("overallSubtext"),
+    listClassicalSummary: document.getElementById("listClassicalSummary"),
+    listClassicalPill: document.getElementById("listClassicalPill"),
+    listAiSummary: document.getElementById("listAiSummary"),
+    listAiPill: document.getElementById("listAiPill"),
+    listMetadataSummary: document.getElementById("listMetadataSummary"),
+    listMetadataPill: document.getElementById("listMetadataPill"),
+    listPersonSummary: document.getElementById("listPersonSummary"),
+    listPersonPill: document.getElementById("listPersonPill"),
     classicalStatus: document.getElementById("classicalStatus"),
+    classicalSummary: document.getElementById("classicalSummary"),
     classicalMeta: document.getElementById("classicalMeta"),
     classicalCanvasWrapper: document.getElementById("classicalCanvasWrapper"),
     classicalCanvas: document.getElementById("classicalCanvas"),
     classicalMessage: document.getElementById("classicalMessage"),
     classicalFindings: document.getElementById("classicalFindings"),
+    aiOverallBadge: document.getElementById("aiOverallBadge"),
+    aiSummary: document.getElementById("aiSummary"),
     aiModelsContainer: document.getElementById("aiModelsContainer"),
+    aiTechBody: document.getElementById("aiTechBody"),
     metadataStatus: document.getElementById("metadataStatus"),
     metadataTagState: document.getElementById("metadataTagState"),
+    metadataHeadline: document.getElementById("metadataHeadline"),
     metadataSummary: document.getElementById("metadataSummary"),
     metadataMessage: document.getElementById("metadataMessage"),
     metadataFindingsBody: document.getElementById("metadataFindingsBody"),
     personCountBadge: document.getElementById("personCountBadge"),
+    personHeadline: document.getElementById("personHeadline"),
     personCanvas: document.getElementById("personCanvas"),
     personInteractHint: document.getElementById("personInteractHint"),
     personsTableBody: document.getElementById("personsTableBody"),
+    personsDetailBody: document.getElementById("personsDetailBody"),
     rawJsonOutput: document.getElementById("rawJsonOutput"),
     copyJsonBtn: document.getElementById("copyJsonBtn"),
   };
@@ -81,6 +105,7 @@
   let activeAbortController = null;
   let elapsedIntervalId = null;
   let resizeTimeoutId = null;
+  let activeDetailKey = null;
 
   function formatBytes(bytes) {
     if (bytes < 1024) return `${bytes} B`;
@@ -157,6 +182,90 @@
     }
   }
 
+  /* Hash-based 3-screen router (zero backend changes; preserves Back/Forward & refresh safety) */
+  function parseRoute(hash) {
+    const clean = String(hash || "#/").replace(/^#/, "");
+    if (clean === "" || clean === "/") {
+      return { screen: "home", detailKey: null };
+    }
+    if (clean === "/rapor") {
+      return { screen: "report", detailKey: null };
+    }
+    if (clean.startsWith("/detay/")) {
+      const key = clean.slice("/detay/".length).replace(/\/+$/, "");
+      if (VALID_DETAIL_KEYS.has(key)) {
+        return { screen: "detail", detailKey: key };
+      }
+    }
+    return { screen: "home", detailKey: null };
+  }
+
+  function updateSideNav(screen) {
+    const homeLink = document.querySelector('.side-nav-item[data-nav="home"]');
+    const reportLink = document.querySelector('.side-nav-item[data-nav="report"]');
+    const hasReport = Boolean(lastAnalysisData);
+
+    if (homeLink) {
+      homeLink.classList.toggle("is-active", screen === "home");
+    }
+    if (reportLink) {
+      reportLink.classList.toggle("is-disabled", !hasReport);
+      reportLink.setAttribute("aria-disabled", String(!hasReport));
+      reportLink.classList.toggle("is-active", screen === "report" || screen === "detail");
+    }
+  }
+
+  function navigateTo(hash, replace) {
+    if (replace) {
+      window.history.replaceState(null, "", hash);
+      applyRoute();
+      return;
+    }
+    if (window.location.hash === hash) {
+      applyRoute();
+    } else {
+      window.location.hash = hash;
+    }
+  }
+
+  function applyRoute() {
+    let { screen, detailKey } = parseRoute(window.location.hash);
+
+    // If user reloads or opens #/rapor or #/detay/* directly without an in-memory analysis
+    // (images are never stored in browser storage for privacy), return cleanly to Home.
+    if ((screen === "report" || screen === "detail") && !lastAnalysisData) {
+      screen = "home";
+      detailKey = null;
+      if (window.location.hash && window.location.hash !== "#/") {
+        window.history.replaceState(null, "", "#/");
+      }
+    }
+
+    el.uploadSection.classList.toggle("d-none", screen !== "home");
+    el.reportSection.classList.toggle("d-none", screen !== "report");
+    el.detailSection.classList.toggle("d-none", screen !== "detail");
+    activeDetailKey = screen === "detail" ? detailKey : null;
+
+    if (screen === "detail") {
+      const panels = el.detailSection.querySelectorAll(".detail-panel[data-detail]");
+      panels.forEach((panel) => {
+        panel.classList.toggle("d-none", panel.getAttribute("data-detail") !== detailKey);
+      });
+      if (lastAnalysisData) {
+        requestAnimationFrame(() => {
+          if (detailKey === "forgery") {
+            drawClassicalRegions(lastAnalysisData.image_info, lastAnalysisData.classical.findings);
+          } else if (detailKey === "person") {
+            drawPersonBoxes(lastAnalysisData.image_info, lastAnalysisData.persons);
+          }
+        });
+      }
+    }
+
+    updateSideNav(screen);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }
+
   function resetPreview() {
     if (activeAbortController) {
       activeAbortController.abort();
@@ -174,13 +283,15 @@
     el.previewImage.src = "";
     el.previewImage.classList.add("d-none");
     el.previewPlaceholder.classList.remove("d-none");
-    el.previewPlaceholder.textContent = "Seçilen görüntünün önizlemesi burada gösterilir.";
+    el.previewPlaceholder.textContent = "Seçtiğiniz fotoğraf burada önizlenir.";
     el.previewMeta.textContent = "";
+    el.reportThumb.src = "";
+    el.reportThumb.classList.add("d-none");
+    el.reportThumbFallback.classList.remove("d-none");
     el.selectedFileText.textContent = "Henüz dosya seçilmedi.";
     el.gifNotice.classList.add("d-none");
     el.sizeWarningNotice.classList.add("d-none");
     el.warningsSection.classList.add("d-none");
-    el.resultsSection.classList.add("d-none");
     el.classicalCanvasWrapper.classList.add("d-none");
     el.personInteractHint.classList.add("d-none");
     el.rawJsonOutput.textContent = "";
@@ -188,6 +299,8 @@
     hideInfo();
     el.analyzeBtn.disabled = true;
     el.clearBtn.disabled = true;
+    updateSideNav("home");
+    navigateTo("#/", false);
   }
 
   function handleSelectedFile(file) {
@@ -200,7 +313,7 @@
 
     selectedFile = file;
     highlightedPersonId = null;
-    el.selectedFileText.textContent = `Seçilen dosya: ${file.name} (${formatBytes(file.size)})`;
+    el.selectedFileText.textContent = `${file.name} · ${formatBytes(file.size)}`;
     el.analyzeBtn.disabled = false;
     el.clearBtn.disabled = false;
 
@@ -213,14 +326,19 @@
     el.previewImage.onload = () => {
       el.previewImage.classList.remove("d-none");
       el.previewPlaceholder.classList.add("d-none");
-      el.previewMeta.textContent = `${el.previewImage.naturalWidth} × ${el.previewImage.naturalHeight} px • ${formatBytes(file.size)}`;
+      el.previewMeta.textContent = `${el.previewImage.naturalWidth} × ${el.previewImage.naturalHeight} px · ${formatBytes(file.size)}`;
+      el.reportThumb.src = previewObjectUrl;
+      el.reportThumb.classList.remove("d-none");
+      el.reportThumbFallback.classList.add("d-none");
     };
     el.previewImage.onerror = () => {
       el.previewImage.classList.add("d-none");
       el.previewPlaceholder.classList.remove("d-none");
       el.previewPlaceholder.textContent =
-        "Tarayıcı bu dosyayı önizleyemedi. Analiz başlatıldığında sunucu içerik doğrulaması yapacaktır.";
-      el.previewMeta.textContent = `${file.name} • ${formatBytes(file.size)}`;
+        "Önizleme oluşturulamadı. Analizi başlattığınızda dosya kontrol edilecektir.";
+      el.previewMeta.textContent = `${file.name} · ${formatBytes(file.size)}`;
+      el.reportThumb.classList.add("d-none");
+      el.reportThumbFallback.classList.remove("d-none");
     };
     el.previewImage.src = previewObjectUrl;
   }
@@ -232,27 +350,15 @@
     applyStatusPill(
       el.modulesSummaryBadge,
       payload.overall_status === "degraded" ? "error" : payload.has_mock_modules ? "uncertain" : "ok",
-      `${realCount}/${totalCount} modül aktif`
+      `${realCount}/${totalCount}`
     );
 
     payload.modules.forEach((mod) => {
       const chip = document.createElement("div");
       chip.className = "module-chip";
-      if (mod.detail) chip.title = mod.detail;
-
-      const titleRow = document.createElement("div");
-      titleRow.className = "module-chip-title";
-      const nameSpan = document.createElement("span");
-      nameSpan.textContent = `${mod.user_stories.join("/")} • ${mod.owner}`;
       const badge = document.createElement("span");
       applyStatusPill(badge, mod.status, MODE_LABELS[mod.mode] || mod.status);
-      titleRow.append(nameSpan, badge);
-
-      const desc = document.createElement("div");
-      desc.className = "text-secondary";
-      desc.textContent = mod.display_name;
-
-      chip.append(titleRow, desc);
+      chip.append(badge);
       el.moduleStatusBar.appendChild(chip);
     });
   }
@@ -260,7 +366,7 @@
   function renderWarnings(data) {
     clearChildren(el.warningsList);
     const info = data.image_info;
-    el.analysisMetaBadge.textContent = `ID: ${data.analysis_id.slice(0, 8)} • ${info.format} ${info.width}×${info.height}`;
+    el.analysisMetaBadge.textContent = `${info.format} · ${info.width}×${info.height}`;
 
     if (info.frame_policy_note) {
       el.gifNotice.classList.remove("d-none");
@@ -275,8 +381,79 @@
     el.warningsSection.classList.toggle("d-none", items.length === 0);
   }
 
+  function friendlyAiName(index) {
+    return `Değerlendirme ${index + 1}`;
+  }
+
+  function friendlyAiLabel(model) {
+    if (model.status === "error" || model.status === "unavailable") {
+      return "Şu an çalıştırılamadı.";
+    }
+    if (model.status === "uncertain") {
+      if (model.score !== null && model.score !== undefined) {
+        return `Belirsiz sonuç (oran: %${Math.round(model.score * 100)}).`;
+      }
+      return "Kesin bir sonuç üretilemedi.";
+    }
+    if (model.score === null || model.score === undefined) return "Sonuç alınamadı.";
+
+    const pct = Math.round(model.score * 100);
+    const threshold = model.threshold !== null && model.threshold !== undefined ? model.threshold : 0.5;
+    if (model.score >= threshold) {
+      return `Yapay zekâ veya düzenleme ihtimali yüksek (%${pct}).`;
+    }
+    return `Yapay zekâ ihtimali düşük (%${pct}).`;
+  }
+
+  function renderOverallSummary(data) {
+    const classical = data.classical || {};
+    const models = Array.isArray(data.ai_models) ? data.ai_models : [];
+    const metadata = data.metadata || {};
+    const findingsCount = Array.isArray(classical.findings) ? classical.findings.length : 0;
+
+    const activeModels = models.filter((m) => m.status === "ok" && m.score !== null && m.score !== undefined);
+    const failedModels = models.filter((m) => m.status === "error" || m.status === "unavailable");
+    const highAi = activeModels.some((m) => m.score >= (m.threshold !== null && m.threshold !== undefined ? m.threshold : 0.5));
+
+    const hasFailure =
+      classical.status === "error" ||
+      classical.status === "unavailable" ||
+      metadata.tag_state === "unreadable" ||
+      failedModels.length > 0 ||
+      data.person_count === null ||
+      data.person_count === undefined;
+    const hasAlert = findingsCount > 0 || highAi || metadata.tag_state === "found";
+
+    el.overallStatusDot.className = "status-dot";
+    if (hasAlert) {
+      el.overallStatusDot.classList.add("dot-uncertain");
+      el.overallStatusLabel.textContent = "Dikkat edilmesi gereken bulgu";
+      el.overallHeadline.textContent = "İncelenmeye değer bazı işaretler bulundu";
+      el.overallSubtext.textContent = hasFailure
+        ? "Bazı kontroller tamamlanamadı; mevcut sonuçları aşağıda görebilirsiniz."
+        : "İlgili satıra tıklayarak detayları inceleyebilirsiniz.";
+    } else if (hasFailure) {
+      el.overallStatusDot.classList.add("dot-error");
+      el.overallStatusLabel.textContent = "Kısmi sonuç";
+      el.overallHeadline.textContent = "Bazı analizler tamamlanamadı";
+      el.overallSubtext.textContent =
+        "Tamamlanan bölümler listelenmiştir; eksik kontroller başarılı sayılmaz.";
+    } else if (classical.status === "uncertain") {
+      el.overallStatusDot.classList.add("dot-uncertain");
+      el.overallStatusLabel.textContent = "Belirsiz sonuç";
+      el.overallHeadline.textContent = "Görsel hakkında kesin bir sonuç üretilemedi";
+      el.overallSubtext.textContent =
+        "Işık, doku veya çözünürlük nedeniyle bazı kontroller belirsiz kaldı.";
+    } else {
+      el.overallStatusDot.classList.add("dot-ok");
+      el.overallStatusLabel.textContent = "Analiz tamamlandı";
+      el.overallHeadline.textContent = "Belirgin bir sahtecilik işareti görülmedi";
+      el.overallSubtext.textContent = "Her kategorinin ayrıntısı için satır üzerine tıklayın.";
+    }
+  }
+
   function computeCanvasScale(wrapper, imageWidth) {
-    const availableW = Math.max(220, Math.min(480, (wrapper.clientWidth || 460) - 14));
+    const availableW = Math.max(240, Math.min(640, (wrapper.clientWidth || 560) - 20));
     return Math.min(1, availableW / imageWidth);
   }
 
@@ -310,12 +487,12 @@
     }
     ctx.strokeRect(rx, ry, rw, rh);
 
-    ctx.font = "bold 12px system-ui, sans-serif";
-    const labelW = ctx.measureText(opts.label).width + 10;
+    ctx.font = "600 12px -apple-system, BlinkMacSystemFont, sans-serif";
+    const labelW = ctx.measureText(opts.label).width + 12;
     ctx.fillStyle = opts.color;
-    ctx.fillRect(rx, Math.max(0, ry - 18), labelW, 18);
-    ctx.fillStyle = "#ffffff";
-    ctx.fillText(opts.label, rx + 5, Math.max(13, ry - 5));
+    ctx.fillRect(rx, Math.max(0, ry - 20), labelW, 20);
+    ctx.fillStyle = "#17121e";
+    ctx.fillText(opts.label, rx + 6, Math.max(14, ry - 6));
     ctx.restore();
   }
 
@@ -335,76 +512,120 @@
 
     boxed.forEach((finding, idx) => {
       drawLabeledBox(prepared.ctx, finding.bbox, prepared.scale, {
-        label: `Bölge #${idx + 1}`,
-        color: "#d97706",
+        label: `Bölge ${idx + 1}`,
+        color: "#b58b55",
       });
     });
   }
 
   function renderClassical(classical, imageInfo) {
-    applyStatusPill(el.classicalStatus, classical.status);
+    const findings = Array.isArray(classical.findings) ? classical.findings : [];
+    let pillStatus = "ok";
+    let pillText = "Bulgu yok";
+    let summaryText = "Şüpheli bir eşleşme tespit edilmedi.";
+
+    if (classical.status === "error" || classical.status === "unavailable") {
+      pillStatus = classical.status;
+      pillText = "Yapılamadı";
+      summaryText = "Görsel karşılaştırması şu an tamamlanamadı.";
+    } else if (classical.status === "uncertain") {
+      pillStatus = "uncertain";
+      pillText = "Belirsiz";
+      summaryText = "Kesin bir sahtecilik bulgusu elde edilemedi.";
+    } else if (findings.length > 0) {
+      pillStatus = "uncertain";
+      pillText = `${findings.length} bölge`;
+      summaryText = `Kopyalama veya düzenlemeye benzeyen ${findings.length} şüpheli bölge bulundu.`;
+    }
+
+    applyStatusPill(el.classicalStatus, pillStatus, pillText);
+    el.classicalSummary.textContent = summaryText;
+    applyStatusPill(el.listClassicalPill, pillStatus, pillText);
+    el.listClassicalSummary.textContent = summaryText;
+
+    if (activeDetailKey === "forgery") {
+      drawClassicalRegions(imageInfo, findings);
+    }
+
     const metaParts = [];
-    if (classical.algorithm) metaParts.push(`Algoritma: ${classical.algorithm}`);
     if (classical.keypoint_count !== null && classical.keypoint_count !== undefined) {
-      metaParts.push(`Özellik noktası: ${classical.keypoint_count}`);
+      metaParts.push(`İncelenen nokta sayısı: ${classical.keypoint_count}`);
     }
     if (classical.match_count !== null && classical.match_count !== undefined) {
       metaParts.push(`Eşleşme: ${classical.match_count}`);
     }
-    el.classicalMeta.textContent = metaParts.join(" • ");
-    el.classicalMessage.textContent = classical.message || classical.error_detail || "Ek açıklama yok.";
-    drawClassicalRegions(imageInfo, classical.findings);
+    el.classicalMeta.textContent = metaParts.join(" · ");
+    el.classicalMessage.textContent = classical.message || "Ek bilgi yok.";
 
     clearChildren(el.classicalFindings);
-    if (!classical.findings || classical.findings.length === 0) {
+    if (findings.length === 0) {
       const li = document.createElement("li");
-      li.className = "text-secondary";
-      li.textContent = "Raporlanan klasik bulgu yok.";
+      li.textContent = "Raporlanan şüpheli bölge yok.";
       el.classicalFindings.appendChild(li);
       return;
     }
-    classical.findings.forEach((f, idx) => {
+    findings.forEach((f, idx) => {
       const li = document.createElement("li");
-      const extras = [];
-      if (f.match_count !== null && f.match_count !== undefined) extras.push(`eşleşme: ${f.match_count}`);
-      if (f.confidence !== null && f.confidence !== undefined) extras.push(`güven: ${f.confidence.toFixed(2)}`);
-      const suffix = extras.length > 0 ? ` (${extras.join(", ")})` : "";
-      li.textContent = `#${idx + 1}: ${f.description}${suffix}`;
+      li.textContent = `Bölge ${idx + 1}: ${f.description}`;
       el.classicalFindings.appendChild(li);
     });
   }
 
   function renderAIModels(models) {
     clearChildren(el.aiModelsContainer);
-    if (!models || models.length === 0) {
-      const p = document.createElement("p");
-      p.className = "small text-secondary mb-0";
-      p.textContent = "Tanımlı AI modeli yok.";
-      el.aiModelsContainer.appendChild(p);
-      return;
+    clearChildren(el.aiTechBody);
+
+    let pillStatus = "unavailable";
+    let pillText = "Yapılamadı";
+    let summaryText = "Yapay zekâ değerlendirmesi şu an yapılamadı.";
+
+    if (models && models.length > 0) {
+      const okModels = models.filter((m) => m.status === "ok" && m.score !== null && m.score !== undefined);
+      const uncertainModels = models.filter((m) => m.status === "uncertain");
+      const hasHigh = okModels.some((m) => m.score >= (m.threshold !== null && m.threshold !== undefined ? m.threshold : 0.5));
+
+      if (okModels.length === 0 && uncertainModels.length === 0) {
+        pillStatus = "error";
+        pillText = "Tamamlanamadı";
+        summaryText = "Yapay zekâ değerlendirmesi tamamlanamadı.";
+      } else if (hasHigh) {
+        pillStatus = "uncertain";
+        pillText = "İşaret var";
+        summaryText = "En az bir değerlendirmede yapay zekâ ihtimali yüksek çıktı.";
+      } else if (okModels.length === 0 && uncertainModels.length > 0) {
+        pillStatus = "uncertain";
+        pillText = "Belirsiz";
+        summaryText = "Değerlendirme kesin bir sonuç vermedi.";
+      } else {
+        pillStatus = "ok";
+        pillText = "Düşük ihtimal";
+        summaryText = "Belirgin bir yapay zekâ izi öne çıkmadı.";
+      }
     }
 
-    models.forEach((model) => {
+    applyStatusPill(el.aiOverallBadge, pillStatus, pillText);
+    el.aiSummary.textContent = summaryText;
+    applyStatusPill(el.listAiPill, pillStatus, pillText);
+    el.listAiSummary.textContent = summaryText;
+
+    if (!models || models.length === 0) return;
+
+    models.forEach((model, idx) => {
       const card = document.createElement("div");
       card.className = "ai-model-card";
 
-      const head = document.createElement("div");
-      head.className = "d-flex justify-content-between align-items-center gap-2 mb-1";
-      const title = document.createElement("strong");
-      title.className = "small";
-      title.textContent = model.model_version ? `${model.name} (${model.model_version})` : model.name;
-      const badge = document.createElement("span");
-      applyStatusPill(badge, model.status);
-      head.append(title, badge);
-      card.appendChild(head);
+      const top = document.createElement("div");
+      top.className = "ai-model-top";
+      const name = document.createElement("span");
+      name.className = "ai-model-name";
+      name.textContent = friendlyAiName(idx);
+      top.append(name);
+      card.appendChild(top);
 
-      const details = document.createElement("div");
-      details.className = "small text-secondary";
-      const scoreText = model.score !== null && model.score !== undefined ? model.score.toFixed(3) : "—";
-      const labelText = model.label || "—";
-      const threshText = model.threshold !== null && model.threshold !== undefined ? ` | Eşik: ${model.threshold.toFixed(2)}` : "";
-      details.textContent = `Skor: ${scoreText}${threshText} | Etiket: ${labelText}`;
-      card.appendChild(details);
+      const verdict = document.createElement("p");
+      verdict.className = "ai-model-verdict";
+      verdict.textContent = friendlyAiLabel(model);
+      card.appendChild(verdict);
 
       if (model.score !== null && model.score !== undefined) {
         const track = document.createElement("div");
@@ -417,31 +638,25 @@
           const marker = document.createElement("div");
           marker.className = "score-threshold";
           marker.style.left = `${Math.max(0, Math.min(100, model.threshold * 100))}%`;
-          marker.title = `Eşik: ${model.threshold.toFixed(2)}`;
           track.appendChild(marker);
         }
-        card.appendChild(track);
+        const scale = document.createElement("div");
+        scale.className = "score-scale";
+        scale.innerHTML = "<span>Düşük</span><span>Yüksek</span>";
+        card.append(track, scale);
       }
 
-      if (model.score_meaning) {
-        const meaning = document.createElement("div");
-        meaning.className = "small text-secondary mt-1";
-        meaning.textContent = model.score_meaning;
-        card.appendChild(meaning);
-      }
-      if (model.error_detail) {
-        const err = document.createElement("div");
-        err.className = "small text-secondary mt-1";
-        err.textContent = `Not: ${model.error_detail}`;
-        card.appendChild(err);
-      }
       el.aiModelsContainer.appendChild(card);
+
+      const techItem = document.createElement("div");
+      techItem.textContent = friendlyAiName(idx);
+      el.aiTechBody.appendChild(techItem);
     });
   }
 
   function renderMetadata(metadata) {
     applyStatusPill(el.metadataStatus, metadata.status);
-    const tagText = metadata.tag_state ? TAG_STATE_LABELS[metadata.tag_state] : "Etiket durumu yok";
+    const tagText = metadata.tag_state ? TAG_STATE_LABELS[metadata.tag_state] : "Bilinmiyor";
     const tagStyle =
       metadata.tag_state === "found"
         ? "uncertain"
@@ -449,26 +664,35 @@
           ? "error"
           : "unavailable";
     applyStatusPill(el.metadataTagState, tagStyle, tagText);
+    applyStatusPill(el.listMetadataPill, tagStyle, tagText);
 
     const findings = Array.isArray(metadata.findings) ? metadata.findings : [];
-    const aiCount = findings.filter((f) => f.is_ai_tag).length;
-    el.metadataSummary.textContent = `Okunan alan: ${findings.length} • AI etiketi eşleşmesi: ${aiCount}`;
+    const aiFindings = findings.filter((f) => f.is_ai_tag);
 
-    const msgParts = [];
-    if (metadata.message) msgParts.push(metadata.message);
-    if (metadata.error_detail) msgParts.push(`Teknik detay: ${metadata.error_detail}`);
-    el.metadataMessage.textContent = msgParts.join(" ");
+    let headline = "Yapay zekâ etiketi bulunamadı.";
+    if (metadata.tag_state === "found") {
+      const sampleVal = aiFindings[0] && aiFindings[0].value ? ` (${aiFindings[0].value})` : "";
+      headline = `Dosya bilgisinde yapay zekâ etiketi bulundu${sampleVal}.`;
+    } else if (metadata.tag_state === "unreadable") {
+      headline = "Dosya içindeki ek bilgiler okunamadı.";
+    }
+    el.metadataHeadline.textContent = headline;
+    el.listMetadataSummary.textContent = headline;
+
+    el.metadataSummary.textContent = `Okunan bilgi alanı: ${findings.length} · Eşleşen etiket: ${aiFindings.length}`;
+    el.metadataMessage.textContent = metadata.message || "";
 
     clearChildren(el.metadataFindingsBody);
     if (findings.length === 0) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 4;
-      td.className = "text-secondary text-center";
+      td.style.color = "var(--text-muted)";
+      td.style.textAlign = "center";
       td.textContent =
         metadata.tag_state === "unreadable"
-          ? "Metadata bloğu bozuk veya okunamadı."
-          : "Dosyada kayıtlı metadata alanı bulunamadı.";
+          ? "Dosya ek bilgileri okunamadı."
+          : "Kayıtlı dosya bilgisi bulunamadı.";
       tr.appendChild(td);
       el.metadataFindingsBody.appendChild(tr);
       return;
@@ -479,7 +703,7 @@
       if (item.is_ai_tag) {
         tr.className = "metadata-ai-row";
       }
-      [item.source, item.field, item.value, item.is_ai_tag ? "Evet (AI etiketi)" : "Hayır"].forEach((val) => {
+      [item.source, item.field, item.value, item.is_ai_tag ? "Evet" : "Hayır"].forEach((val) => {
         const td = document.createElement("td");
         td.textContent = String(val);
         tr.appendChild(td);
@@ -490,17 +714,17 @@
 
   function drawPersonBoxes(imageInfo, persons) {
     const canvas = el.personCanvas;
-    const wrapper = canvas.parentElement || el.resultsSection;
+    const wrapper = canvas.parentElement || el.detailSection;
     const prepared = prepareImageCanvas(canvas, wrapper, imageInfo);
     if (!prepared) {
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
       canvas.width = 360;
-      canvas.height = 120;
+      canvas.height = 110;
       ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#59636e";
-      ctx.font = "13px system-ui, sans-serif";
-      ctx.fillText("Önizleme görseli hazır değil.", 16, 64);
+      ctx.fillStyle = "#c4b3bd";
+      ctx.font = "13px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText("Önizleme görseli hazır değil.", 16, 60);
       return;
     }
 
@@ -508,10 +732,10 @@
     (persons || []).forEach((person) => {
       const isActive = highlightedPersonId === person.id;
       drawLabeledBox(ctx, person.bbox, scale, {
-        label: `#${person.id}`,
-        color: isActive ? "#1d39c4" : "#2f54eb",
+        label: `Kişi ${person.id}`,
+        color: isActive ? "#e4c995" : "#b58b55",
         lineWidth: isActive ? 3.5 : 2,
-        fillColor: isActive ? "rgba(47, 84, 235, 0.14)" : null,
+        fillColor: isActive ? "rgba(228, 201, 149, 0.14)" : null,
       });
 
       if (Array.isArray(person.face_bbox) && person.face_bbox.length === 4) {
@@ -519,7 +743,7 @@
         ctx.save();
         ctx.lineWidth = 2;
         ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = "#0b7285";
+        ctx.strokeStyle = "#f0e5d6";
         ctx.strokeRect(fx1 * scale, fy1 * scale, (fx2 - fx1) * scale, (fy2 - fy1) * scale);
         ctx.restore();
       }
@@ -527,15 +751,22 @@
   }
 
   function formatAge(ageEstimate) {
-    if (!ageEstimate) return "Tahmin yok (yüz görünmüyor/belirsiz)";
+    if (!ageEstimate) return "Tahmin yok";
     const hasPoint = ageEstimate.estimated_age !== null && ageEstimate.estimated_age !== undefined;
     const hasRange = ageEstimate.range_min !== null && ageEstimate.range_max !== null;
     if (hasPoint && hasRange) {
-      return `~${Math.round(ageEstimate.estimated_age)} (${ageEstimate.range_min}–${ageEstimate.range_max})`;
+      return `~${Math.round(ageEstimate.estimated_age)} yaş (${ageEstimate.range_min}–${ageEstimate.range_max})`;
     }
-    if (hasRange) return `${ageEstimate.range_min}–${ageEstimate.range_max}`;
-    if (hasPoint) return `~${Math.round(ageEstimate.estimated_age)}`;
+    if (hasRange) return `${ageEstimate.range_min}–${ageEstimate.range_max} yaş`;
+    if (hasPoint) return `~${Math.round(ageEstimate.estimated_age)} yaş`;
     return "Tahmin yok";
+  }
+
+  function friendlyAgeStatus(status) {
+    if (status === "ok") return "Tahmin edildi";
+    if (status === "unavailable") return "Yüz net değil";
+    if (status === "error") return "Yapılamadı";
+    return STATUS_LABELS[status] || status || "—";
   }
 
   function updateActiveRowHighlight(personId) {
@@ -545,24 +776,37 @@
       const id = Number(row.getAttribute("data-person-id"));
       row.classList.toggle("person-row-active", id === highlightedPersonId);
     });
-    if (lastAnalysisData) {
+    if (lastAnalysisData && activeDetailKey === "person") {
       drawPersonBoxes(lastAnalysisData.image_info, lastAnalysisData.persons);
     }
   }
 
   function renderPersons(data) {
+    let pillStatus = "ok";
+    let pillText = "0 kişi";
+    let headline = "Fotoğrafta kişi tespit edilmedi.";
+
     if (data.person_count === null || data.person_count === undefined) {
-      applyStatusPill(
-        el.personCountBadge,
-        data.person_detection_status || "unavailable",
-        "Kişi tespiti yapılamadı (null)"
-      );
-    } else {
-      applyStatusPill(el.personCountBadge, "ok", `Tespit edilen kişi sayısı: ${data.person_count}`);
+      pillStatus = data.person_detection_status || "unavailable";
+      pillText = "Yapılamadı";
+      headline = "Kişi tespiti şu an tamamlanamadı.";
+    } else if (data.person_count > 0) {
+      pillStatus = "ok";
+      pillText = `${data.person_count} kişi`;
+      headline = `Fotoğrafta ${data.person_count} kişi bulundu. Yaş değerleri yaklaşıktır.`;
     }
 
-    drawPersonBoxes(data.image_info, data.persons);
+    applyStatusPill(el.personCountBadge, pillStatus, pillText);
+    el.personHeadline.textContent = headline;
+    applyStatusPill(el.listPersonPill, pillStatus, pillText);
+    el.listPersonSummary.textContent = headline;
+
+    if (activeDetailKey === "person") {
+      drawPersonBoxes(data.image_info, data.persons);
+    }
+
     clearChildren(el.personsTableBody);
+    clearChildren(el.personsDetailBody);
 
     const hasPersons = Array.isArray(data.persons) && data.persons.length > 0;
     el.personInteractHint.classList.toggle("d-none", !hasPersons);
@@ -570,14 +814,24 @@
     if (!hasPersons) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
-      td.colSpan = 4;
-      td.className = "text-secondary text-center";
+      td.colSpan = 2;
+      td.style.color = "var(--text-muted)";
+      td.style.textAlign = "center";
       td.textContent =
         data.person_count === null
-          ? "Kişi tespit modülü şu an mevcut değil veya hata verdi."
-          : "Görüntüde kişi tespit edilmedi.";
+          ? "Kişi tespiti şu an kullanılamıyor."
+          : "Gösterilecek kişi yok.";
       tr.appendChild(td);
       el.personsTableBody.appendChild(tr);
+
+      const dtr = document.createElement("tr");
+      const dtd = document.createElement("td");
+      dtd.colSpan = 3;
+      dtd.style.color = "var(--text-muted)";
+      dtd.style.textAlign = "center";
+      dtd.textContent = "Ek detay yok.";
+      dtr.appendChild(dtd);
+      el.personsDetailBody.appendChild(dtr);
       return;
     }
 
@@ -592,32 +846,38 @@
         updateActiveRowHighlight(nextId);
       });
 
-      const cells = [
-        `#${person.id}`,
-        person.detection_score.toFixed(2),
-        formatAge(person.age_estimate),
-        STATUS_LABELS[person.age_status] || person.age_status,
-      ];
-      cells.forEach((val) => {
+      [`#${person.id}`, formatAge(person.age_estimate)].forEach((val) => {
         const td = document.createElement("td");
         td.textContent = val;
         tr.appendChild(td);
       });
       el.personsTableBody.appendChild(tr);
+
+      const dtr = document.createElement("tr");
+      [
+        `#${person.id}`,
+        `%${Math.round(person.detection_score * 100)}`,
+        friendlyAgeStatus(person.age_status),
+      ].forEach((val) => {
+        const td = document.createElement("td");
+        td.textContent = val;
+        dtr.appendChild(td);
+      });
+      el.personsDetailBody.appendChild(dtr);
     });
   }
 
   function buildErrorHint(status, errorCode) {
     if (status === 400 || errorCode === "INVALID_IMAGE") {
-      return "Öneri: Dosyanın bozuk olmadığından ve gerçek bir JPEG, PNG veya GIF görüntüsü olduğundan emin olun.";
+      return "Dosyanın bozuk olmadığından ve geçerli bir JPG, PNG veya GIF fotoğrafı olduğundan emin olun.";
     }
     if (status === 413 || errorCode === "FILE_TOO_LARGE" || errorCode === "IMAGE_RESOLUTION_EXCEEDED") {
-      return "Öneri: 10 MB boyut ve 20 megapiksel çözünürlük sınırının altında bir görüntü seçin.";
+      return "Lütfen 10 MB boyut ve 20 megapiksel çözünürlük sınırının altında bir fotoğraf seçin.";
     }
     if (status === 415 || errorCode === "UNSUPPORTED_MEDIA_TYPE") {
-      return "Öneri: Yalnızca JPEG, PNG veya GIF formatında bir görüntü yükleyin.";
+      return "Yalnızca JPG, PNG veya GIF formatları desteklenir.";
     }
-    return "Öneri: Servis durumunu kontrol edip 'Tekrar Dene' düğmesiyle işlemi yeniden başlatabilirsiniz.";
+    return "Lütfen kısa bir süre sonra tekrar deneyin.";
   }
 
   async function runAnalysis() {
@@ -647,35 +907,34 @@
         const code = body && body.error_code ? body.error_code : `HTTP_${response.status}`;
         const msg =
           (body && body.message) ||
-          `İstek reddedildi (HTTP ${response.status}). Lütfen geçerli bir görüntü deneyin.`;
-        const detail = body && body.detail ? `Kod: ${code} • Detay: ${body.detail}` : `Kod: ${code}`;
+          "Fotoğraf incelenemedi. Lütfen başka bir dosya deneyin.";
+        const detail = body && body.detail ? `${code} · ${body.detail}` : code;
         const hint = buildErrorHint(response.status, code);
         const allowRetry = response.status >= 500;
         showError(msg, detail, hint, allowRetry);
-        el.resultsSection.classList.add("d-none");
-        el.warningsSection.classList.add("d-none");
         return;
       }
 
       lastAnalysisData = body;
       highlightedPersonId = null;
       renderWarnings(body);
+      renderOverallSummary(body);
       renderClassical(body.classical, body.image_info);
       renderAIModels(body.ai_models);
       renderMetadata(body.metadata);
       renderPersons(body);
       lastRawJson = JSON.stringify(body, null, 2);
       el.rawJsonOutput.textContent = lastRawJson;
-      el.resultsSection.classList.remove("d-none");
+      navigateTo("#/rapor", false);
     } catch (err) {
       if (err && err.name === "AbortError") {
-        showInfo("Analiz isteği kullanıcı tarafından iptal edildi.");
+        showInfo("Analiz iptal edildi.");
         return;
       }
       showError(
-        "Sunucuya bağlanılamadı.",
-        "API servisine erişilemedi veya ağ bağlantısı kesildi.",
-        "Öneri: Sunucunun çalıştığını doğrulayın (GET /health) ve 'Tekrar Dene' ile yeniden deneyin.",
+        "İşlem şu an gerçekleştirilemiyor.",
+        "connection_error",
+        "Lütfen kısa bir süre sonra tekrar deneyin.",
         true
       );
     } finally {
@@ -696,17 +955,17 @@
       applyStatusPill(
         el.healthBadge,
         health.status === "ok" ? "ok" : "error",
-        `Servis: ${health.status} (${health.version})`
+        health.status
       );
-      el.versionFooter.textContent = `${health.service} • ${health.version}`;
+      el.versionFooter.textContent = health.version || "";
 
       if (modulesResp.ok) {
         const modulesData = await modulesResp.json();
         renderModuleBar(modulesData);
       }
     } catch (_err) {
-      applyStatusPill(el.healthBadge, "error", "Servis erişilemiyor");
-      applyStatusPill(el.modulesSummaryBadge, "error", "Durum alınamadı");
+      applyStatusPill(el.healthBadge, "error", "error");
+      applyStatusPill(el.modulesSummaryBadge, "error", "error");
     } finally {
       el.refreshStatusBtn.disabled = false;
     }
@@ -748,6 +1007,7 @@
   el.analyzeBtn.addEventListener("click", runAnalysis);
   el.retryBtn.addEventListener("click", runAnalysis);
   el.clearBtn.addEventListener("click", resetPreview);
+  el.newAnalysisBtn.addEventListener("click", resetPreview);
   el.refreshStatusBtn.addEventListener("click", loadSystemStatus);
   el.cancelBtn.addEventListener("click", () => {
     if (activeAbortController) {
@@ -755,12 +1015,17 @@
     }
   });
 
+  window.addEventListener("hashchange", applyRoute);
+
   window.addEventListener("resize", () => {
-    if (!lastAnalysisData) return;
+    if (!lastAnalysisData || !activeDetailKey) return;
     if (resizeTimeoutId !== null) clearTimeout(resizeTimeoutId);
     resizeTimeoutId = setTimeout(() => {
-      drawClassicalRegions(lastAnalysisData.image_info, lastAnalysisData.classical.findings);
-      drawPersonBoxes(lastAnalysisData.image_info, lastAnalysisData.persons);
+      if (activeDetailKey === "forgery") {
+        drawClassicalRegions(lastAnalysisData.image_info, lastAnalysisData.classical.findings);
+      } else if (activeDetailKey === "person") {
+        drawPersonBoxes(lastAnalysisData.image_info, lastAnalysisData.persons);
+      }
     }, 120);
   });
 
@@ -772,12 +1037,13 @@
       await navigator.clipboard.writeText(lastRawJson);
       el.copyJsonBtn.textContent = "Kopyalandı";
       setTimeout(() => {
-        el.copyJsonBtn.textContent = "JSON Kopyala";
+        el.copyJsonBtn.textContent = "Kopyala";
       }, 1500);
     } catch (_err) {
       // Clipboard API unavailable in non-HTTPS contexts
     }
   });
 
+  applyRoute();
   loadSystemStatus();
 })();
