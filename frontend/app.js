@@ -192,7 +192,10 @@
       return { screen: "report", detailKey: null };
     }
     if (clean.startsWith("/detay/")) {
-      const key = clean.slice("/detay/".length).replace(/\/+$/, "");
+      let key = clean.slice("/detay/".length);
+      while (key.endsWith("/")) {
+        key = key.slice(0, -1);
+      }
       if (VALID_DETAIL_KEYS.has(key)) {
         return { screen: "detail", detailKey: key };
       }
