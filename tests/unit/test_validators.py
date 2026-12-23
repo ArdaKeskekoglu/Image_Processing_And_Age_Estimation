@@ -155,3 +155,108 @@ def test_settings_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MAX_FILE_SIZE_MB", "not-a-number")
     cfg_fallback = AppSettings.from_env()
     assert cfg_fallback.max_file_size_mb == pytest.approx(10.0)
+
+
+def test_fake_png_from_plain_text_utf8_utf16_and_cp1254_explains_reason() -> None:
+    # UTF-8 .txt renamed to .png
+    with pytest.raises(ImageValidationError) as utf8_exc:
+        validate_image_bytes(
+            "Merhaba bu bir metin dosyasıdır.\nİkinci satır.".encode("utf-8"),
+            filename="sahte.png",
+        )
+    assert utf8_exc.value.status_code == 400
+    assert utf8_exc.value.error_code == ErrorCode.INVALID_IMAGE
+    assert "sahte görüntü" in utf8_exc.value.message.lower()
+    assert ".png" in utf8_exc.value.message
+    assert "düz metin (txt)" in utf8_exc.value.message.lower()
+    assert "89 50 4E 47 0D 0A 1A 0A" in (utf8_exc.value.detail or "")
+    assert "TXT" in (utf8_exc.value.detail or "")
+
+    # UTF-16 BOM .txt renamed to .png
+    with pytest.raises(ImageValidationError) as utf16_exc:
+        validate_image_bytes("Merhaba UTF16 metin".encode("utf-16"), filename="notlar.png")
+    assert utf16_exc.value.status_code == 400
+    assert "UTF-16" in (utf16_exc.value.detail or "")
+
+    # Legacy Windows-1254 Turkish Notepad .txt renamed to .png
+    with pytest.raises(ImageValidationError) as cp_exc:
+        validate_image_bytes("Merhaba günaydın şeker çiğdem".encode("cp1254"), filename="turkce.png")
+    assert cp_exc.value.status_code == 400
+    assert "düz metin (txt)" in cp_exc.value.message.lower()
+
+
+@pytest.mark.parametrize(
+    ("payload", "filename", "expected_code"),
+    [
+        (b"<!DOCTYPE html><html><body>fake</body></html>", "page.png", "HTML"),
+        (b'<svg xmlns="http://www.w3.org/2000/svg"></svg>', "vector.png", "SVG"),
+        (b'<?xml version="1.0"?><root><a/></root>', "data.png", "XML"),
+        (b'{"key": "value", "items": [1, 2]}', "config.png", "JSON"),
+        (b"#!/usr/bin/env python3\nprint('hi')\n", "script.png", "SCRIPT"),
+        (b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n", "belge.png", "PDF"),
+        (b"PK\x03\x04\x14\x00\x00\x00fakezipdata", "arsiv.png", "ZIP/Office"),
+        (b"MZ\x90\x00\x03\x00\x00\x00\x04\x00fakeexe", "program.png", "EXE/DLL"),
+        (b"\x00\x00\x00\x18ftypisom\x00\x00\x02\x00", "video.png", "MP4/MOV/HEIF"),
+        (b"RIFF\x24\x00\x00\x00WAVEfmt \x10\x00\x00\x00", "ses.png", "WAV"),
+        (b"\x00\x01\x02\x03\xfe\xff\x88\x99\xaa\xbb", "unknown.png", "BINARY"),
+    ],
+)
+def test_fake_png_from_various_non_image_formats_reports_real_content(
+    payload: bytes,
+    filename: str,
+    expected_code: str,
+) -> None:
+    with pytest.raises(ImageValidationError) as exc:
+        validate_image_bytes(payload, filename=filename)
+    assert exc.value.status_code == 400
+    assert exc.value.error_code == ErrorCode.INVALID_IMAGE
+    assert expected_code in (exc.value.detail or "")
+    assert ".png" in exc.value.message
+
+
+def test_spoofed_png_header_and_corrupt_header_explain_structural_failure() -> None:
+    # Text prefixed with genuine PNG magic bytes
+    with pytest.raises(ImageValidationError) as spoof_exc:
+        validate_image_bytes(b"\x89PNG\r\n\x1a\nMerhaba sahte icerik", filename="sahte.png")
+    assert spoof_exc.value.status_code == 400
+    assert "PNG" in spoof_exc.value.message
+    assert "header_magic=PNG" in (spoof_exc.value.detail or "")
+
+    # Broken JPEG header with .png extension
+    with pytest.raises(ImageValidationError) as mismatch_broken_exc:
+        validate_image_bytes(b"\xff\xd8\xff\x00\x00not_real_jpeg", filename="sahte.png")
+    assert mismatch_broken_exc.value.status_code == 400
+    assert ".png" in mismatch_broken_exc.value.message
+    assert "JPEG" in mismatch_broken_exc.value.message
+
+
+def test_unsupported_real_image_with_fake_extension_explains_mismatch_415() -> None:
+    bmp_bytes = _make_image_bytes("BMP", (32, 32))
+
+    with pytest.raises(ImageValidationError) as fake_ext_exc:
+        validate_image_bytes(bmp_bytes, filename="sahte.png")
+    assert fake_ext_exc.value.status_code == 415
+    assert fake_ext_exc.value.error_code == ErrorCode.UNSUPPORTED_MEDIA_TYPE
+    assert "sahte uzantılı" in fake_ext_exc.value.message.lower()
+    assert ".png" in fake_ext_exc.value.message
+    assert "BMP" in fake_ext_exc.value.message
+    assert "declared_extension=.png" in (fake_ext_exc.value.detail or "")
+
+    with pytest.raises(ImageValidationError) as real_ext_exc:
+        validate_image_bytes(bmp_bytes, filename="normal.bmp")
+    assert real_ext_exc.value.status_code == 415
+    assert "sahte uzantılı" not in real_ext_exc.value.message.lower()
+
+
+def test_valid_jpeg_renamed_as_png_emits_extension_mismatch_warning() -> None:
+    jpeg_bytes = _make_image_bytes("JPEG", (64, 48))
+
+    mismatched = validate_image_bytes(jpeg_bytes, filename="gizli.png")
+    assert mismatched.image_info.format == "JPEG"
+    assert len(mismatched.validation_warnings) == 1
+    assert ".png" in mismatched.validation_warnings[0]
+    assert "JPEG" in mismatched.validation_warnings[0]
+    assert "FF D8 FF" in mismatched.validation_warnings[0]
+
+    matched = validate_image_bytes(jpeg_bytes, filename="normal.jpg")
+    assert matched.validation_warnings == ()

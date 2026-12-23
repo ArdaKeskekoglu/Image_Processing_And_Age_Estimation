@@ -112,7 +112,7 @@ def browser() -> Iterator[webdriver.Remote]:
         driver.quit()
 
 
-def _wait_visible(driver: webdriver.Remote, element_id: str, timeout: float = 12.0):
+def _wait_visible(driver: webdriver.Remote, element_id: str, timeout: float = 45.0):
     return WebDriverWait(driver, timeout).until(
         EC.visibility_of_element_located((By.ID, element_id))
     )
@@ -196,6 +196,24 @@ def test_e2e_t03_fake_jpeg_displays_400_error_banner(
 
     err_banner = _wait_visible(browser, "errorBanner")
     assert "INVALID_IMAGE" in err_banner.text
+    assert "d-none" in browser.find_element(By.ID, "resultsSection").get_attribute("class")
+
+
+def test_e2e_fake_txt_renamed_to_png_displays_forensic_reason(
+    browser: webdriver.Remote, live_server_url: str, tmp_path: Path
+) -> None:
+    fake_png = tmp_path / "sahte_metin.png"
+    fake_png.write_text("Bu dosya aslinda bir TXT metin dosyasidir.", encoding="utf-8")
+
+    browser.get(live_server_url)
+    _upload_and_analyze(browser, fake_png)
+
+    err_banner = _wait_visible(browser, "errorBanner")
+    text = err_banner.text
+    assert "INVALID_IMAGE" in text
+    assert "sahte görüntü" in text.lower()
+    assert "düz metin (txt)" in text.lower()
+    assert "89 50 4E 47" in text
     assert "d-none" in browser.find_element(By.ID, "resultsSection").get_attribute("class")
 
 

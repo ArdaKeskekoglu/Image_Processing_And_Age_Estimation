@@ -253,3 +253,30 @@ def test_t09_metadata_ai_tagged_untagged_and_unreadable_fixtures() -> None:
     assert parsed_unreadable.metadata.tag_state == MetadataTagState.UNREADABLE
     assert len(parsed_unreadable.ai_models) == 2
 
+
+def test_fake_txt_as_png_explains_reason_and_jpeg_as_png_warns() -> None:
+    client = TestClient(create_app())
+
+    # 1. Plain .txt file renamed to .png -> HTTP 400 explaining TXT content & missing PNG signature
+    fake_resp = client.post(
+        "/api/analyze",
+        files={"file": ("notlar.png", b"Bu dosya aslinda duz metindir.", "image/png")},
+    )
+    assert fake_resp.status_code == 400
+    err = ErrorResponse.model_validate(fake_resp.json())
+    assert err.error_code == ErrorCode.INVALID_IMAGE
+    assert "sahte görüntü" in err.message.lower()
+    assert ".png" in err.message
+    assert "düz metin (txt)" in err.message.lower()
+    assert "89 50 4E 47 0D 0A 1A 0A" in (err.detail or "")
+
+    # 2. Real JPEG renamed to .png -> HTTP 200 with explicit extension-content mismatch warning
+    mismatch_resp = client.post(
+        "/api/analyze",
+        files={"file": ("gizli.png", _make_bytes("JPEG", (64, 64)), "image/png")},
+    )
+    assert mismatch_resp.status_code == 200
+    parsed = AnalysisResponse.model_validate(mismatch_resp.json())
+    assert parsed.image_info.format == "JPEG"
+    assert any("uzantı-içerik uyuşmazlığı" in w.lower() and ".png" in w and "JPEG" in w for w in parsed.warnings)
+

@@ -219,7 +219,7 @@
       el.previewImage.classList.add("d-none");
       el.previewPlaceholder.classList.remove("d-none");
       el.previewPlaceholder.textContent =
-        "Tarayıcı bu dosyayı önizleyemedi. Analiz başlatıldığında sunucu içerik doğrulaması yapacaktır.";
+        "Tarayıcı bu dosyayı görüntü olarak önizleyemedi (bozuk veya uzantısı değiştirilmiş sahte bir dosya olabilir). 'Analizi Başlat' ile içerik doğrulaması ve ayrıntılı neden raporu alınabilir.";
       el.previewMeta.textContent = `${file.name} • ${formatBytes(file.size)}`;
     };
     el.previewImage.src = previewObjectUrl;
@@ -607,14 +607,24 @@
     });
   }
 
-  function buildErrorHint(status, errorCode) {
+  function buildErrorHint(status, errorCode, message) {
+    const lowerMsg = (message || "").toLowerCase();
     if (status === 400 || errorCode === "INVALID_IMAGE") {
+      if (lowerMsg.includes("sahte görüntü") || lowerMsg.includes("düz metin") || lowerMsg.includes("olarak algılandı")) {
+        return "Neden reddedildi: Sistem dosya uzantısına değil, dosyanın ikili başlık imzasına (magic bytes) ve gerçek içeriğine bakar. Bir metin veya belge dosyasının uzantısını .png/.jpg/.gif yapmak onu gerçek görüntüye dönüştürmez.";
+      }
+      if (lowerMsg.includes("bozuk") || lowerMsg.includes("kesilmiş")) {
+        return "Neden reddedildi: Dosya başlığı görüntü imzası taşısa bile iç veri yapısı bozulmuş, eksik indirilmiş veya sahte başlık eklenmiş. Orijinal ve eksiksiz bir JPEG, PNG veya GIF dosyası yükleyin.";
+      }
       return "Öneri: Dosyanın bozuk olmadığından ve gerçek bir JPEG, PNG veya GIF görüntüsü olduğundan emin olun.";
     }
     if (status === 413 || errorCode === "FILE_TOO_LARGE" || errorCode === "IMAGE_RESOLUTION_EXCEEDED") {
       return "Öneri: 10 MB boyut ve 20 megapiksel çözünürlük sınırının altında bir görüntü seçin.";
     }
     if (status === 415 || errorCode === "UNSUPPORTED_MEDIA_TYPE") {
+      if (lowerMsg.includes("sahte uzantılı")) {
+        return "Neden reddedildi: Dosyanın uzantısı izinli bir görüntü gibi görünse de gerçek formatı desteklenmiyor. Görüntüyü gerçek bir dönüştürücüyle JPEG, PNG veya GIF formatına çevirerek yükleyin.";
+      }
       return "Öneri: Yalnızca JPEG, PNG veya GIF formatında bir görüntü yükleyin.";
     }
     return "Öneri: Servis durumunu kontrol edip 'Tekrar Dene' düğmesiyle işlemi yeniden başlatabilirsiniz.";
@@ -648,8 +658,8 @@
         const msg =
           (body && body.message) ||
           `İstek reddedildi (HTTP ${response.status}). Lütfen geçerli bir görüntü deneyin.`;
-        const detail = body && body.detail ? `Kod: ${code} • Detay: ${body.detail}` : `Kod: ${code}`;
-        const hint = buildErrorHint(response.status, code);
+        const detail = body && body.detail ? `Teknik kanıt (${code}): ${body.detail}` : `Kod: ${code}`;
+        const hint = buildErrorHint(response.status, code, msg);
         const allowRetry = response.status >= 500;
         showError(msg, detail, hint, allowRetry);
         el.resultsSection.classList.add("d-none");

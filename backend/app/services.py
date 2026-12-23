@@ -132,13 +132,16 @@ class AnalysisService:
 
     def analyze(self, image_bytes: bytes, filename: str | None = None) -> AnalysisResponse:
         """Validate uploaded bytes and execute every module with strict fault & timeout isolation."""
-        validated = validate_image_bytes(image_bytes, self.settings)
+        validated = validate_image_bytes(image_bytes, self.settings, filename=filename)
         image_info = validated.image_info
         raw_bytes = validated.raw_bytes
 
         warnings: list[str] = []
         if image_info.frame_policy_note:
             warnings.append(image_info.frame_policy_note)
+        for item in validated.validation_warnings:
+            if item not in warnings:
+                warnings.append(item)
         if self.has_mock_modules:
             mock_list = ", ".join(self.mock_module_names)
             warnings.append(f"{MOCK_MODE_WARNING_PREFIX}: {mock_list}.")
