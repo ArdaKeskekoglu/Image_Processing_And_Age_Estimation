@@ -368,22 +368,38 @@ def format_evaluation_report(summary: EvaluationSummary) -> str:
     return "\n".join(lines)
 
 
-def load_manifest(manifest_path: str | Path) -> list[EvaluationSample]:
+def load_manifest(
+    manifest_path: str | Path,
+    allowed_roots: tuple[Path, ...] | None = None,
+) -> list[EvaluationSample]:
     """JSON manifest dosyasından değerlendirme örnek listesini yükler."""
+    # Dosya yolu çözümlenir ve isteğe bağlı izinli kök dizinler doğrulanır (path traversal koruması)
+    resolved = Path(manifest_path).resolve(strict=True)
+    if allowed_roots is not None:
+        resolved_roots = [root.resolve() for root in allowed_roots]
+        if not any(resolved.is_relative_to(root) for root in resolved_roots):
+            raise ValueError("Manifest yolu izinli çalışma veya geçici dizin dışında.")
+    if not resolved.is_file() or resolved.suffix.lower() != ".json":
+        raise ValueError("Manifest yolu geçerli bir .json dosyası olmalıdır.")
     # UTF-8 JSON içeriği okunup her öğe Pydantic ile doğrulanır
-    raw_items = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    raw_items = json.loads(resolved.read_text(encoding="utf-8"))
     return [EvaluationSample.model_validate(item) for item in raw_items]
 
 
 def main(argv: list[str] | None = None) -> int:
     """İzinli test manifesti üzerinde K3 ölçümünü çalıştıran CLI girişi."""
+    import tempfile
+
     # Komut satırı argümanları çözümlenir ve rapor yazdırılır
     parser = argparse.ArgumentParser(description="K3 kişi/yaş ölçüm aracı")
     parser.add_argument("--manifest", required=True, help="JSON test manifest dosyası yolu")
     args = parser.parse_args(argv)
 
-    # Varsayılan yerel modellerle veri seti değerlendirilir
-    samples = load_manifest(args.manifest)
+    # CLI manifesti yalnızca çalışma dizini veya sistem geçici dizini altındaki .json dosyalarıyla sınırlandırılır
+    samples = load_manifest(
+        args.manifest,
+        allowed_roots=(Path.cwd(), Path(tempfile.gettempdir())),
+    )
     summary = evaluate_dataset(PersonAgeService(), samples)
     print(format_evaluation_report(summary))
     return 0

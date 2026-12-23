@@ -1,5 +1,6 @@
 """Kişi sayımı ve yaş tahmini iş akışını yöneten ana servis katmanı."""
 
+import math
 from typing import Any
 
 import numpy as np
@@ -100,7 +101,7 @@ def _project_persons(
 ) -> list[PersonDetection]:
     """Ölçeklenmiş kişi kutularını orijinal görüntü piksel uzayına geri taşır."""
     # Ölçek değişmediyse fazladan dönüşüm yapmadan listeyi koru
-    if scale_x == 1.0 and scale_y == 1.0:
+    if math.isclose(scale_x, 1.0) and math.isclose(scale_y, 1.0):
         return detections
     projected: list[PersonDetection] = []
     for det in detections:
@@ -120,7 +121,7 @@ def _project_faces(
 ) -> list[FaceDetection]:
     """Ölçeklenmiş yüz kutularını orijinal görüntü piksel uzayına geri taşır."""
     # Ölçek 1.0 ise orijinal koordinatlar doğrudan döndürülür
-    if scale_x == 1.0 and scale_y == 1.0:
+    if math.isclose(scale_x, 1.0) and math.isclose(scale_y, 1.0):
         return detections
     projected: list[FaceDetection] = []
     for det in detections:

@@ -235,3 +235,11 @@ def test_frontend_html_contains_phase4_responsive_and_resilience_controls() -> N
         "kesin gerçeklik, kimlik veya yaş kanıtı değildir",
     ):
         assert expected_marker in html
+
+    # Legal disclaimer lives solely in the footer (not repeated between cards)
+    footer_start = html.index("<footer")
+    footer_end = html.index("</footer>", footer_start)
+    footer_html = html[footer_start:footer_end]
+    disclaimer_text = "Sonuçlar kesin gerçeklik, kimlik veya yaş kanıtı değildir."
+    assert disclaimer_text in footer_html
+    assert html.count(disclaimer_text) == 1
