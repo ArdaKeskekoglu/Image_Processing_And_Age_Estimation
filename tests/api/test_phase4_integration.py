@@ -227,6 +227,11 @@ def test_frontend_html_contains_phase4_responsive_and_resilience_controls() -> N
         'id="classicalCanvas"',
         'id="personCanvas"',
         'id="rawJsonDetails"',
+        'id="downloadJsonBtn"',
+        'id="reportSection"',
+        'id="detailSection"',
+        'id="systemSection"',
+        'class="error-detail" id="errorDetail"',
         "kesin gerçeklik, kimlik veya yaş kanıtı değildir",
     ):
         assert expected_marker in html

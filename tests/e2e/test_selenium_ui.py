@@ -138,13 +138,19 @@ def test_e2e_health_module_bar_and_disclaimers(
     WebDriverWait(browser, 10.0).until(
         lambda d: "ok" in d.find_element(By.ID, "healthBadge").text.lower()
     )
+    page_text = browser.find_element(By.TAG_NAME, "body").text.lower()
+    assert "kesin gerçeklik" in page_text
+    assert "diske kaydedilmez" in page_text
+
+    # Open System Status screen (#/sistem) and verify all 5 module cards are visibly rendered
+    system_link = browser.find_element(By.CSS_SELECTOR, '.side-nav-item[data-nav="system"]')
+    system_link.click()
+    _wait_visible(browser, "systemSection")
     chips = WebDriverWait(browser, 10.0).until(
         lambda d: d.find_elements(By.CSS_SELECTOR, "#moduleStatusBar .module-chip")
     )
     assert len(chips) == 5
-    page_text = browser.find_element(By.TAG_NAME, "body").text.lower()
-    assert "kesin gerçeklik" in page_text
-    assert "diske kaydedilmez" in page_text
+    assert all(chip.is_displayed() for chip in chips)
 
 
 def test_e2e_t01_jpeg_upload_preview_and_results(
@@ -155,13 +161,36 @@ def test_e2e_t01_jpeg_upload_preview_and_results(
 
     browser.set_window_size(1280, 900)
     browser.get(live_server_url)
-    _upload_and_analyze(browser, jpeg_path)
 
-    _wait_visible(browser, "resultsSection")
-    preview = browser.find_element(By.ID, "previewImage")
-    assert preview.is_displayed()
+    file_input = browser.find_element(By.ID, "fileInput")
+    file_input.send_keys(str(jpeg_path.resolve()))
+    WebDriverWait(browser, 8.0).until(lambda d: d.find_element(By.ID, "previewImage").is_displayed())
+    assert browser.find_element(By.ID, "previewImage").is_displayed()
+
+    analyze_btn = browser.find_element(By.ID, "analyzeBtn")
+    browser.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});", analyze_btn)
+    analyze_btn.click()
+
+    _wait_visible(browser, "reportSection")
     assert "JPEG" in browser.find_element(By.ID, "analysisMetaBadge").text
     assert "JPEG" in browser.find_element(By.ID, "rawJsonOutput").get_attribute("textContent")
+
+    # Open AI Models detail screen and confirm independent AI cards are directly visible
+    ai_row = browser.find_element(By.CSS_SELECTOR, '.category-row[data-category="ai"]')
+    ai_row.click()
+    _wait_visible(browser, "detailSection")
+    ai_cards = WebDriverWait(browser, 10.0).until(
+        lambda d: d.find_elements(By.CSS_SELECTOR, "#aiModelsContainer .ai-model-card")
+    )
+    assert len(ai_cards) >= 2
+    assert all(card.is_displayed() for card in ai_cards)
+
+    # Switch to Classical detail tab and confirm algorithm name is visible
+    browser.find_element(By.CSS_SELECTOR, '.detail-tab[data-detail-tab="forgery"]').click()
+    WebDriverWait(browser, 8.0).until(
+        lambda d: d.find_element(By.ID, "classicalMeta").is_displayed()
+    )
+    assert "SIFT" in browser.find_element(By.ID, "classicalMeta").text
 
 
 def test_e2e_t02_animated_gif_shows_first_frame_notice_and_results(
@@ -180,9 +209,9 @@ def test_e2e_t02_animated_gif_shows_first_frame_notice_and_results(
     assert "ilk kare" in gif_notice.text.lower()
 
     browser.find_element(By.ID, "analyzeBtn").click()
-    _wait_visible(browser, "resultsSection")
-    warnings_text = browser.find_element(By.ID, "warningsList").text.lower()
-    assert "ilk kare" in warnings_text
+    _wait_visible(browser, "reportSection")
+    warnings_section = _wait_visible(browser, "warningsSection")
+    assert "ilk kare" in warnings_section.text.lower()
 
 
 def test_e2e_t03_fake_jpeg_displays_400_error_banner(
@@ -196,7 +225,7 @@ def test_e2e_t03_fake_jpeg_displays_400_error_banner(
 
     err_banner = _wait_visible(browser, "errorBanner")
     assert "INVALID_IMAGE" in err_banner.text
-    assert "d-none" in browser.find_element(By.ID, "resultsSection").get_attribute("class")
+    assert "d-none" in browser.find_element(By.ID, "reportSection").get_attribute("class")
 
 
 def test_e2e_fake_txt_renamed_to_png_displays_forensic_reason(
@@ -209,12 +238,13 @@ def test_e2e_fake_txt_renamed_to_png_displays_forensic_reason(
     _upload_and_analyze(browser, fake_png)
 
     err_banner = _wait_visible(browser, "errorBanner")
+    err_detail = _wait_visible(browser, "errorDetail")
     text = err_banner.text
     assert "INVALID_IMAGE" in text
     assert "sahte görüntü" in text.lower()
     assert "düz metin (txt)" in text.lower()
-    assert "89 50 4E 47" in text
-    assert "d-none" in browser.find_element(By.ID, "resultsSection").get_attribute("class")
+    assert "89 50 4E 47" in err_detail.text
+    assert "d-none" in browser.find_element(By.ID, "reportSection").get_attribute("class")
 
 
 def test_e2e_t04_oversized_file_displays_413_error_banner(
@@ -233,7 +263,7 @@ def test_e2e_t04_oversized_file_displays_413_error_banner(
 def test_e2e_t09_metadata_found_not_found_and_unreadable_in_ui(
     browser: webdriver.Remote, live_server_url: str, tmp_path: Path
 ) -> None:
-    # 1. AI-tagged PNG
+    # 1. AI-tagged PNG -> report -> metadata detail
     tagged_path = tmp_path / "e2e_t09_tagged.png"
     pnginfo = PngImagePlugin.PngInfo()
     pnginfo.add_text("Software", "Stable Diffusion WebUI")
@@ -241,28 +271,40 @@ def test_e2e_t09_metadata_found_not_found_and_unreadable_in_ui(
 
     browser.get(live_server_url)
     _upload_and_analyze(browser, tagged_path)
-    _wait_visible(browser, "resultsSection")
+    _wait_visible(browser, "reportSection")
+    browser.find_element(By.CSS_SELECTOR, '.category-row[data-category="metadata"]').click()
+    _wait_visible(browser, "detailSection")
     assert "AI etiketi bulundu" in browser.find_element(By.ID, "metadataTagState").text
     assert len(browser.find_elements(By.CSS_SELECTOR, "#metadataFindingsBody .metadata-ai-row")) >= 1
 
     # 2. Clean untagged JPEG
     clean_path = tmp_path / "e2e_t09_clean.jpg"
     Image.new("RGB", (80, 80), color=(90, 90, 90)).save(clean_path, format="JPEG")
+    browser.find_element(By.CSS_SELECTOR, '.side-nav-item[data-nav="home"]').click()
+    _wait_visible(browser, "uploadSection")
     _upload_and_analyze(browser, clean_path)
+    _wait_visible(browser, "reportSection")
+    browser.find_element(By.CSS_SELECTOR, '.category-row[data-category="metadata"]').click()
+    _wait_visible(browser, "detailSection")
     WebDriverWait(browser, 10.0).until(
         lambda d: "Etiket bulunamadı" in d.find_element(By.ID, "metadataTagState").text
     )
 
-    # 3. Corrupted XMP PNG (unreadable metadata, results screen still renders)
+    # 3. Corrupted XMP PNG (unreadable metadata, detail screen still renders)
     broken_xmp_path = tmp_path / "e2e_t09_unreadable.png"
     bad_info = PngImagePlugin.PngInfo()
     bad_info.add_text("XML:com.adobe.xmp", "<x:xmpmeta><broken></x:xmpmeta>")
     Image.new("RGB", (80, 80), color=(90, 90, 90)).save(broken_xmp_path, format="PNG", pnginfo=bad_info)
+    browser.find_element(By.CSS_SELECTOR, '.side-nav-item[data-nav="home"]').click()
+    _wait_visible(browser, "uploadSection")
     _upload_and_analyze(browser, broken_xmp_path)
+    _wait_visible(browser, "reportSection")
+    browser.find_element(By.CSS_SELECTOR, '.category-row[data-category="metadata"]').click()
+    _wait_visible(browser, "detailSection")
     WebDriverWait(browser, 10.0).until(
         lambda d: "Metadata okunamadı" in d.find_element(By.ID, "metadataTagState").text
     )
-    assert browser.find_element(By.ID, "resultsSection").is_displayed()
+    assert browser.find_element(By.ID, "detailSection").is_displayed()
 
 
 def test_e2e_mobile_responsive_layout_and_clear_reset(
@@ -274,23 +316,22 @@ def test_e2e_mobile_responsive_layout_and_clear_reset(
     browser.set_window_size(375, 812)
     browser.get(live_server_url)
     WebDriverWait(browser, 10.0).until(
-        lambda d: len(d.find_elements(By.CSS_SELECTOR, "#moduleStatusBar .module-chip")) == 5
+        lambda d: "ok" in d.find_element(By.ID, "healthBadge").text.lower()
     )
     _upload_and_analyze(browser, png_path)
-    _wait_visible(browser, "resultsSection")
+    _wait_visible(browser, "reportSection")
 
-    # Verify zero horizontal overflow on mobile viewport
+    # Verify zero horizontal overflow on mobile viewport in report screen
     overflow = browser.execute_script(
         "return document.documentElement.scrollWidth - document.documentElement.clientWidth;"
     )
     assert overflow <= 2
 
-    # Clear button resets UI cleanly
-    clear_btn = browser.find_element(By.ID, "clearBtn")
-    browser.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});", clear_btn)
-    clear_btn.click()
+    # "Yeni fotoğraf" resets cleanly back to Home with report hidden
+    new_btn = browser.find_element(By.ID, "newAnalysisBtn")
+    browser.execute_script("arguments[0].scrollIntoView({block: 'center', behavior: 'instant'});", new_btn)
+    new_btn.click()
 
-    WebDriverWait(browser, 8.0).until(
-        lambda d: "d-none" in d.find_element(By.ID, "resultsSection").get_attribute("class")
-    )
+    _wait_visible(browser, "uploadSection")
+    assert "d-none" in browser.find_element(By.ID, "reportSection").get_attribute("class")
     assert not browser.find_element(By.ID, "analyzeBtn").is_enabled()

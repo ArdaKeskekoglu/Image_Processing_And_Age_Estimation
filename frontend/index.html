@@ -4,282 +4,422 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Görüntü Doğrulama ve Yaş Tahmini</title>
-  <link
-    href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-    rel="stylesheet"
-    crossorigin="anonymous"
-  />
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=10" />
 </head>
 <body>
-  <header class="app-header border-bottom bg-white">
-    <div class="container py-3 d-flex flex-wrap justify-content-between align-items-center gap-2">
-      <div>
-        <h1 class="h4 mb-1 fw-bold">Görüntü Doğrulama ve Yaş Tahmini</h1>
-        <p class="text-secondary small mb-0">
-          Klasik sahtecilik, AI modelleri, metadata kontrolü ve kişi/yaş tahmini — sonuçlar kesin gerçeklik, kimlik veya yaş kanıtı değildir.
-        </p>
-      </div>
-      <div class="d-flex align-items-center gap-2">
-        <span id="healthBadge" class="status-pill status-neutral">Servis durumu kontrol ediliyor...</span>
-      </div>
+  <header class="app-header">
+    <div class="container header-inner">
+      <a href="#/" class="brand brand-link">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="4"></rect>
+            <circle cx="9" cy="9" r="2"></circle>
+            <path d="m21 15-4.5-4.5L7 20"></path>
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-title">Görüntü Doğrulama ve Yaş Tahmini</h1>
+          <p class="brand-subtitle">Klasik sahtecilik, bağımsız AI modelleri, metadata ve kişi/yaş analizi.</p>
+        </div>
+      </a>
+
+      <a href="#/sistem" class="header-status-link" aria-label="Sistem ve modül durumlarını aç">
+        <span id="healthBadge" class="status-pill status-neutral">Servis kontrol ediliyor...</span>
+      </a>
     </div>
   </header>
 
-  <main class="container py-4">
-    <!-- Live Module Readiness Strip (GET /api/modules) -->
-    <section class="card shadow-sm mb-4" aria-labelledby="modulesHeading">
-      <div class="card-body py-3 px-4">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-          <h2 id="modulesHeading" class="h6 mb-0 fw-semibold">Modül Hazırlık Durumları</h2>
-          <div class="d-flex align-items-center gap-2">
-            <span id="modulesSummaryBadge" class="status-pill status-neutral">Yükleniyor...</span>
-            <button id="refreshStatusBtn" type="button" class="btn btn-sm btn-outline-secondary">
-              Durumu Yenile
-            </button>
+  <div class="container app-shell">
+    <!-- Left Navigation -->
+    <aside class="side-nav" aria-label="Sayfa gezinmesi">
+      <nav class="side-nav-list">
+        <a href="#/" class="side-nav-item is-active" data-nav="home">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Ana ekran</span>
+        </a>
+        <a href="#/rapor" class="side-nav-item is-disabled" data-nav="report" aria-disabled="true">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Analiz raporu</span>
+        </a>
+        <a href="#/sistem" class="side-nav-item" data-nav="system">
+          <span class="nav-dot" aria-hidden="true"></span>
+          <span>Sistem durumu</span>
+        </a>
+      </nav>
+    </aside>
+
+    <main class="main-content">
+      <!-- SCREEN 1: HOME / UPLOAD -->
+      <section id="uploadSection" class="screen" aria-labelledby="uploadHeading">
+        <div class="panel">
+          <div class="panel-head">
+            <h2 id="uploadHeading" class="section-title">Fotoğraf yükle</h2>
+            <span class="format-hint">JPEG · PNG · GIF · ≤ 10 MB · ≤ 20 MP</span>
           </div>
-        </div>
-        <div id="moduleStatusBar" class="module-status-grid"></div>
-      </div>
-    </section>
 
-    <!-- Upload & Preview Panel -->
-    <section class="card shadow-sm mb-4" aria-labelledby="uploadHeading" id="uploadSection">
-      <div class="card-body p-4">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-          <h2 id="uploadHeading" class="h5 mb-0 fw-semibold">1. Görüntü Yükleme ve Önizleme</h2>
-          <span class="status-pill status-neutral">JPEG • PNG • GIF | ≤ 10 MB • ≤ 20 MP</span>
-        </div>
-
-        <div class="row g-4 align-items-stretch">
-          <div class="col-12 col-lg-6">
+          <div class="upload-grid">
             <div
               id="dropzone"
-              class="dropzone h-100 d-flex flex-column justify-content-center align-items-center text-center p-4"
-              tabindex="0"
+              class="dropzone"
               role="region"
-              aria-label="Görüntü sürükle-bırak ve dosya seçim alanı"
+              aria-label="Fotoğraf sürükle-bırak ve dosya seçim alanı"
             >
-              <p class="fw-semibold mb-1">Görüntüyü buraya sürükleyip bırakın veya dosya seçin</p>
-              <p class="text-secondary small mb-3">
-                Dosya formatı uzantıdan değil, içerikten doğrulanır. Görüntüler varsayılan olarak diske kaydedilmez.
-              </p>
+              <div class="dropzone-icon" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+              </div>
+              <p class="dropzone-title">Fotoğrafı buraya bırakın</p>
+              <p class="dropzone-sub">Dosya formatı uzantıdan değil, gerçek ikili içerikten doğrulanır.</p>
+
+              <label for="fileInput" class="visually-hidden">Fotoğraf dosyası seç</label>
               <input
                 id="fileInput"
                 type="file"
                 class="visually-hidden"
                 accept=".jpg,.jpeg,.png,.gif,image/jpeg,image/png,image/gif"
               />
-              <div class="action-buttons d-flex flex-wrap justify-content-center gap-2">
-                <button id="selectFileBtn" type="button" class="btn btn-outline-secondary">
+
+              <div class="action-buttons">
+                <button id="selectFileBtn" type="button" class="btn btn-secondary">
                   Dosya Seç
                 </button>
                 <button id="analyzeBtn" type="button" class="btn btn-primary" disabled>
                   Analizi Başlat
                 </button>
-                <button id="clearBtn" type="button" class="btn btn-outline-secondary" disabled>
+                <button id="clearBtn" type="button" class="btn btn-ghost" disabled>
                   Temizle
                 </button>
               </div>
-              <p id="selectedFileText" class="small text-secondary mt-3 mb-0">Henüz dosya seçilmedi.</p>
-            </div>
-          </div>
 
-          <div class="col-12 col-lg-6">
-            <div class="preview-panel h-100 d-flex flex-column justify-content-between p-3">
-              <div class="preview-frame d-flex align-items-center justify-content-center">
-                <img id="previewImage" class="img-fluid rounded d-none" alt="Yüklenen görüntü önizlemesi" />
-                <div id="previewPlaceholder" class="text-secondary small text-center px-3">
-                  Seçilen görüntünün önizlemesi burada gösterilir.
+              <p id="selectedFileText" class="selected-file">Henüz dosya seçilmedi.</p>
+            </div>
+
+            <div class="preview-panel">
+              <div class="preview-frame">
+                <img id="previewImage" class="preview-img d-none" alt="Yüklenen görüntü önizlemesi" />
+                <div id="previewPlaceholder" class="preview-placeholder">
+                  Seçtiğiniz fotoğraf burada önizlenir.
                 </div>
               </div>
-              <div id="previewMeta" class="small text-secondary mt-2"></div>
-              <div id="gifNotice" class="notice-box notice-warn mt-2 d-none" role="status">
-                <strong>GIF Politikası:</strong> GIF görüntülerde yalnızca <strong>ilk kare (kare 0)</strong> analiz edilir.
+              <div id="previewMeta" class="preview-meta"></div>
+              <div id="gifNotice" class="notice notice-info d-none" role="status">
+                <strong>GIF Politikası:</strong> Hareketli GIF dosyalarında yalnızca <strong>ilk kare (kare 0)</strong> analiz edilir.
               </div>
-              <div id="sizeWarningNotice" class="notice-box notice-warn mt-2 d-none" role="status">
-                <strong>Boyut Ön Uyarısı:</strong> Seçilen dosya 10 MB sınırını aşıyor; sunucu 413 hatasıyla reddedebilir.
+              <div id="sizeWarningNotice" class="notice notice-error d-none" role="status">
+                <strong>Boyut Uyarısı:</strong> Bu dosya 10 MB sınırını aşıyor; sunucu 413 hatasıyla reddedebilir.
               </div>
             </div>
           </div>
-        </div>
 
-        <!-- Loading indicator with elapsed timer & cancel -->
-        <div
-          id="loadingBanner"
-          class="notice-box notice-info mt-3 d-none d-flex flex-wrap justify-content-between align-items-center gap-2"
-          role="status"
-          aria-live="polite"
-        >
-          <div class="d-flex align-items-center gap-2">
-            <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
-            <span id="loadingText">Görüntü doğrulanıyor ve analiz modülleri çalıştırılıyor...</span>
-            <span id="loadingTimer" class="status-pill status-neutral">0.0 sn</span>
-          </div>
-          <button id="cancelBtn" type="button" class="btn btn-sm btn-outline-secondary">
-            İptal Et
-          </button>
-        </div>
-
-        <!-- Neutral informational banner (e.g. user cancel) -->
-        <div id="infoBanner" class="notice-box notice-info mt-3 d-none" role="status" aria-live="polite"></div>
-
-        <!-- Error display with actionable hint & retry -->
-        <div id="errorBanner" class="notice-box notice-error mt-3 d-none" role="alert">
-          <div class="d-flex flex-wrap justify-content-between align-items-start gap-2">
-            <div>
-              <div class="fw-semibold" id="errorTitle"></div>
-              <div class="small mt-1" id="errorDetail"></div>
-              <div class="small mt-1 text-secondary" id="errorHint"></div>
+          <!-- Loading state -->
+          <div
+            id="loadingBanner"
+            class="notice notice-info loading-bar d-none"
+            role="status"
+            aria-live="polite"
+          >
+            <div class="loading-left">
+              <span class="spinner" aria-hidden="true"></span>
+              <span id="loadingText">Fotoğraf doğrulanıyor ve analiz modülleri çalıştırılıyor...</span>
+              <span id="loadingTimer" class="timer-pill">0.0 sn</span>
             </div>
-            <button id="retryBtn" type="button" class="btn btn-sm btn-outline-secondary d-none">
-              Tekrar Dene
+            <button id="cancelBtn" type="button" class="btn btn-sm btn-secondary">
+              İptal Et
+            </button>
+          </div>
+
+          <!-- Neutral info banner -->
+          <div id="infoBanner" class="notice notice-info d-none" role="status" aria-live="polite"></div>
+
+          <!-- Error banner with visible forensic reason & technical proof -->
+          <div id="errorBanner" class="notice notice-error d-none" role="alert">
+            <div class="error-layout">
+              <div class="error-content">
+                <div class="error-title" id="errorTitle"></div>
+                <div class="error-detail" id="errorDetail"></div>
+                <div class="error-hint" id="errorHint"></div>
+              </div>
+              <button id="retryBtn" type="button" class="btn btn-sm btn-secondary d-none">
+                Tekrar Dene
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- SCREEN 2: ANALYSIS REPORT -->
+      <section id="reportSection" class="screen d-none" aria-label="Analiz Raporu">
+        <div class="panel report-header-panel">
+          <div class="report-thumb-wrap">
+            <img id="reportThumb" class="report-thumb d-none" alt="İncelenen fotoğraf küçük önizlemesi" />
+            <div id="reportThumbFallback" class="report-thumb-fallback" aria-hidden="true">—</div>
+          </div>
+          <div class="report-summary-info">
+            <div class="summary-eyebrow">
+              <span id="overallStatusDot" class="status-dot dot-neutral" aria-hidden="true"></span>
+              <span id="overallStatusLabel">Genel durum</span>
+            </div>
+            <h2 id="overallHeadline" class="summary-headline">Analiz tamamlandı</h2>
+            <p id="overallSubtext" class="summary-subtext"></p>
+            <div class="report-meta-row">
+              <span id="analysisMetaBadge" class="meta-chip"></span>
+            </div>
+          </div>
+          <div class="report-actions">
+            <button id="newAnalysisBtn" type="button" class="btn btn-sm btn-secondary">
+              Yeni fotoğraf
             </button>
           </div>
         </div>
-      </div>
-    </section>
 
-    <!-- Warnings / Analysis Meta Strip -->
-    <section id="warningsSection" class="card shadow-sm mb-4 d-none" aria-labelledby="warningsHeading">
-      <div class="card-body">
-        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-          <h2 id="warningsHeading" class="h6 mb-0 fw-semibold">Analiz Özeti ve Uyarılar</h2>
-          <span id="analysisMetaBadge" class="status-pill status-neutral"></span>
-        </div>
-        <ul id="warningsList" class="small mb-0 ps-3"></ul>
-      </div>
-    </section>
+        <!-- Visible Warnings & Analysis Notes Panel -->
+        <section id="warningsSection" class="panel warnings-panel d-none" aria-labelledby="warningsHeading">
+          <div class="panel-head">
+            <h3 id="warningsHeading" class="section-title">Analiz özeti ve uyarılar</h3>
+            <span id="warningsCountBadge" class="status-pill status-uncertain">Uyarı</span>
+          </div>
+          <ul id="warningsList" class="warnings-list"></ul>
+        </section>
 
-    <!-- 4-Section Results Grid -->
-    <section id="resultsSection" class="d-none" aria-label="Analiz Sonuçları">
-      <div class="row g-4">
-        <!-- 1. Classical Forgery (US-02) -->
-        <div class="col-12 col-lg-6">
-          <article class="card shadow-sm h-100">
-            <div class="card-body d-flex flex-column">
-              <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                <h2 class="h6 mb-0 fw-semibold">2A. Klasik Sahtecilik (US-02)</h2>
-                <span id="classicalStatus" class="status-pill status-neutral">—</span>
+        <!-- Clean list of 4 analysis categories -->
+        <div class="panel list-panel">
+          <div class="panel-head">
+            <h3 class="section-title">Analiz kategorileri</h3>
+            <span class="format-hint">Ayrıntıları görmek için bir satır seçin</span>
+          </div>
+
+          <div class="category-list">
+            <a href="#/detay/forgery" class="category-row" data-category="forgery">
+              <div class="category-main">
+                <span class="category-title">Görsel karşılaştırma (US-02)</span>
+                <span id="listClassicalSummary" class="category-desc">—</span>
               </div>
-              <p id="classicalMeta" class="small text-secondary mb-2"></p>
-              <div id="classicalCanvasWrapper" class="canvas-wrapper mb-2 d-none">
-                <canvas id="classicalCanvas" aria-label="Klasik sahtecilik işaretli bölgeler"></canvas>
+              <div class="category-side">
+                <span id="listClassicalPill" class="status-pill status-neutral">—</span>
+                <span class="category-chevron" aria-hidden="true">›</span>
               </div>
-              <p id="classicalMessage" class="small mb-2"></p>
-              <ul id="classicalFindings" class="small ps-3 mb-0"></ul>
-            </div>
-          </article>
+            </a>
+
+            <a href="#/detay/ai" class="category-row" data-category="ai">
+              <div class="category-main">
+                <span class="category-title">Yapay zekâ modelleri (US-03)</span>
+                <span id="listAiSummary" class="category-desc">—</span>
+              </div>
+              <div class="category-side">
+                <span id="listAiPill" class="status-pill status-neutral">—</span>
+                <span class="category-chevron" aria-hidden="true">›</span>
+              </div>
+            </a>
+
+            <a href="#/detay/metadata" class="category-row" data-category="metadata">
+              <div class="category-main">
+                <span class="category-title">Dosya metadata ve AI etiketi (US-04)</span>
+                <span id="listMetadataSummary" class="category-desc">—</span>
+              </div>
+              <div class="category-side">
+                <span id="listMetadataPill" class="status-pill status-neutral">—</span>
+                <span class="category-chevron" aria-hidden="true">›</span>
+              </div>
+            </a>
+
+            <a href="#/detay/person" class="category-row" data-category="person">
+              <div class="category-main">
+                <span class="category-title">Kişi sayısı ve yaklaşık yaş (US-05 / US-06)</span>
+                <span id="listPersonSummary" class="category-desc">—</span>
+              </div>
+              <div class="category-side">
+                <span id="listPersonPill" class="status-pill status-neutral">—</span>
+                <span class="category-chevron" aria-hidden="true">›</span>
+              </div>
+            </a>
+          </div>
         </div>
 
-        <!-- 2. AI Forgery Models (US-03) -->
-        <div class="col-12 col-lg-6">
-          <article class="card shadow-sm h-100">
-            <div class="card-body d-flex flex-column">
-              <div class="d-flex justify-content-between align-items-center gap-2 mb-2">
-                <h2 class="h6 mb-0 fw-semibold">2B. AI Sahtecilik Modelleri (US-03)</h2>
-                <span class="status-pill status-neutral">Bağımsız Skorlar</span>
-              </div>
-              <div id="aiModelsContainer" class="d-flex flex-column gap-2"></div>
-              <p class="small text-secondary mt-auto pt-2 mb-0">
-                Her model ayrı değerlendirilir; bir modelin hatası diğerinin sonucunu gizlemez. Skorlar kesin hüküm değildir.
-              </p>
-            </div>
-          </article>
-        </div>
-
-        <!-- 3. Metadata & AI Tag (US-04) -->
-        <div class="col-12 col-lg-6">
-          <article class="card shadow-sm h-100">
-            <div class="card-body d-flex flex-column">
-              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <h2 class="h6 mb-0 fw-semibold">2C. Dosya Metadata ve AI Etiketi (US-04)</h2>
-                <div class="d-flex flex-wrap gap-1">
-                  <span id="metadataStatus" class="status-pill status-neutral">—</span>
-                  <span id="metadataTagState" class="status-pill status-neutral">—</span>
+        <!-- Visible Collapsible Raw JSON Inspector -->
+        <div class="panel json-panel">
+          <details id="rawJsonDetails" class="tech-details raw-json-details">
+            <summary>Ham API yanıtı (JSON sözleşme çıktısı)</summary>
+            <div class="tech-body">
+              <div class="json-toolbar">
+                <span class="format-hint">Ortak API sözleşmesine uygun ham analiz çıktısı</span>
+                <div class="json-actions">
+                  <button id="copyJsonBtn" type="button" class="btn btn-sm btn-secondary">
+                    JSON Kopyala
+                  </button>
+                  <button id="downloadJsonBtn" type="button" class="btn btn-sm btn-secondary">
+                    JSON İndir
+                  </button>
                 </div>
               </div>
-              <p id="metadataSummary" class="small text-secondary mb-1"></p>
-              <p id="metadataMessage" class="small mb-2"></p>
-              <div class="table-responsive">
-                <table class="table table-sm table-bordered small mb-2">
-                  <thead>
-                    <tr>
-                      <th>Kaynak</th>
-                      <th>Alan</th>
-                      <th>Değer</th>
-                      <th>AI Etiketi</th>
-                    </tr>
-                  </thead>
-                  <tbody id="metadataFindingsBody"></tbody>
-                </table>
-              </div>
-              <div class="notice-box notice-warn small mt-auto mb-0">
-                AI etiketi bulunmaması görüntünün gerçek olduğuna dair kanıt değildir. Etiket yokluğu ile okunamayan metadata ayrı gösterilir.
-              </div>
+              <pre id="rawJsonOutput" class="raw-json-pre"></pre>
             </div>
-          </article>
-        </div>
-
-        <!-- 4. Person Count & Approximate Age (US-05 / US-06) -->
-        <div class="col-12 col-lg-6">
-          <article class="card shadow-sm h-100">
-            <div class="card-body d-flex flex-column">
-              <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
-                <h2 class="h6 mb-0 fw-semibold">2D. Kişi Sayısı ve Yaklaşık Yaş (US-05 / US-06)</h2>
-                <span id="personCountBadge" class="status-pill status-neutral">—</span>
-              </div>
-              <div class="canvas-wrapper mb-2">
-                <canvas id="personCanvas" aria-label="Numaralı kişi kutuları görseli"></canvas>
-              </div>
-              <p id="personInteractHint" class="small text-secondary mb-1 d-none">
-                İpucu: Tablodan bir kişi satırına dokunun veya üzerine gelin; ilgili kutu görselde vurgulanır.
-              </p>
-              <div class="table-responsive">
-                <table class="table table-sm table-bordered small mb-2">
-                  <thead>
-                    <tr>
-                      <th>Sıra No</th>
-                      <th>Tespit Güveni</th>
-                      <th>Yaklaşık Yaş</th>
-                      <th>Yaş Durumu</th>
-                    </tr>
-                  </thead>
-                  <tbody id="personsTableBody"></tbody>
-                </table>
-              </div>
-              <p class="small text-secondary mt-auto mb-0">
-                Kişi numaraları geçicidir (kimlik tespiti yapılmaz). Yaş tahmini yaklaşıktır; erişim kontrolü veya hukuki karar için kullanılmaz.
-              </p>
-            </div>
-          </article>
-        </div>
-      </div>
-
-      <!-- Collapsible Raw JSON Inspector (Demo / STD Evidence) -->
-      <div class="card shadow-sm mt-4">
-        <div class="card-body">
-          <details id="rawJsonDetails">
-            <summary class="fw-semibold small d-flex justify-content-between align-items-center">
-              <span>Ham API Yanıtı (JSON Sözleşme Çıktısı)</span>
-              <button id="copyJsonBtn" type="button" class="btn btn-sm btn-outline-secondary">
-                JSON Kopyala
-              </button>
-            </summary>
-            <pre id="rawJsonOutput" class="raw-json-pre mt-2 mb-0"></pre>
           </details>
         </div>
-      </div>
-    </section>
-  </main>
+      </section>
 
-  <footer class="border-top bg-white mt-4">
-    <div class="container py-3 small text-secondary d-flex flex-wrap justify-content-between gap-2">
-      <span>Gizlilik: Yüklenen görüntüler varsayılan olarak saklanmaz ve harici servislere gönderilmez.</span>
-      <span id="versionFooter">Faz 4 Entegrasyon ve Duyarlı Arayüz (P4-K1)</span>
+      <!-- SCREEN 3: ANALYSIS DETAILS (SELECTED CATEGORY VISIBLE) -->
+      <section id="detailSection" class="screen d-none" aria-label="Analiz Detayı">
+        <div class="detail-topbar">
+          <a href="#/rapor" class="back-link">
+            <span aria-hidden="true">←</span>
+            <span>Analiz raporuna dön</span>
+          </a>
+          <nav class="detail-tabs" aria-label="Kategori geçişi">
+            <a href="#/detay/forgery" class="detail-tab" data-detail-tab="forgery">Klasik</a>
+            <a href="#/detay/ai" class="detail-tab" data-detail-tab="ai">AI Modelleri</a>
+            <a href="#/detay/metadata" class="detail-tab" data-detail-tab="metadata">Metadata</a>
+            <a href="#/detay/person" class="detail-tab" data-detail-tab="person">Kişi ve Yaş</a>
+          </nav>
+        </div>
+
+        <!-- 1. Classical Forgery (US-02) -->
+        <article class="panel detail-panel d-none" data-detail="forgery">
+          <div class="panel-head">
+            <h2 class="section-title">Görsel karşılaştırma (US-02)</h2>
+            <span id="classicalStatus" class="status-pill status-neutral">—</span>
+          </div>
+          <p id="classicalSummary" class="card-lead"></p>
+          <p id="classicalMeta" class="tech-meta"></p>
+
+          <div id="classicalCanvasWrapper" class="canvas-wrapper d-none">
+            <canvas id="classicalCanvas" aria-label="Klasik sahtecilik işaretli bölgeler"></canvas>
+          </div>
+
+          <p id="classicalMessage" class="tech-text"></p>
+          <ul id="classicalFindings" class="tech-list"></ul>
+        </article>
+
+        <!-- 2. AI Forgery (US-03) -->
+        <article class="panel detail-panel d-none" data-detail="ai">
+          <div class="panel-head">
+            <h2 class="section-title">Yapay zekâ modelleri (US-03)</h2>
+            <span id="aiOverallBadge" class="status-pill status-neutral">—</span>
+          </div>
+          <p id="aiSummary" class="card-lead"></p>
+
+          <!-- Independent AI model cards directly visible -->
+          <div id="aiModelsContainer" class="ai-models-list"></div>
+
+          <div class="notice notice-info inline-note">
+            Her model bağımsız olarak değerlendirilir ve skorlar birleştirilmez; bir modelin hatası diğerinin sonucunu gizlemez.
+          </div>
+        </article>
+
+        <!-- 3. Metadata & AI Tag (US-04) -->
+        <article class="panel detail-panel d-none" data-detail="metadata">
+          <div class="panel-head">
+            <h2 class="section-title">Dosya metadata ve AI etiketi (US-04)</h2>
+            <div class="pill-group">
+              <span id="metadataStatus" class="status-pill status-neutral">—</span>
+              <span id="metadataTagState" class="status-pill status-neutral">—</span>
+            </div>
+          </div>
+          <p id="metadataHeadline" class="card-lead"></p>
+          <p id="metadataSummary" class="tech-meta"></p>
+          <p id="metadataMessage" class="tech-text"></p>
+
+          <div class="table-responsive">
+            <table class="clean-table">
+              <thead>
+                <tr>
+                  <th>Kaynak</th>
+                  <th>Alan</th>
+                  <th>Değer</th>
+                  <th>AI Etiketi</th>
+                </tr>
+              </thead>
+              <tbody id="metadataFindingsBody"></tbody>
+            </table>
+          </div>
+
+          <div class="notice notice-warn inline-note">
+            AI etiketi bulunmaması görüntünün gerçek olduğuna dair kanıt değildir. Etiket yokluğu ile okunamayan metadata ayrı durumlar olarak gösterilir.
+          </div>
+        </article>
+
+        <!-- 4. Person Count & Age (US-05 / US-06) -->
+        <article class="panel detail-panel d-none" data-detail="person">
+          <div class="panel-head">
+            <h2 class="section-title">Kişi sayısı ve yaklaşık yaş (US-05 / US-06)</h2>
+            <span id="personCountBadge" class="status-pill status-neutral">—</span>
+          </div>
+          <p id="personHeadline" class="card-lead"></p>
+
+          <div class="canvas-wrapper">
+            <canvas id="personCanvas" aria-label="Numaralı kişi kutuları görseli"></canvas>
+            <div class="canvas-legend">
+              <span class="legend-item"><span class="legend-swatch legend-person"></span>Kişi kutusu (#No)</span>
+              <span class="legend-item"><span class="legend-swatch legend-face"></span>Tespit edilen yüz</span>
+            </div>
+          </div>
+
+          <p id="personInteractHint" class="interact-hint d-none">
+            İpucu: Tablodan bir kişi satırına dokunun, tıklayın veya üzerine gelin; ilgili kişi kutusu görselde vurgulanır.
+          </p>
+
+          <div class="table-responsive">
+            <table class="clean-table person-table">
+              <thead>
+                <tr>
+                  <th>Sıra No</th>
+                  <th>Tespit Güveni</th>
+                  <th>Yaklaşık Yaş</th>
+                  <th>Yaş Durumu</th>
+                </tr>
+              </thead>
+              <tbody id="personsTableBody"></tbody>
+            </table>
+          </div>
+
+          <div class="notice notice-info inline-note">
+            Kişi numaraları geçicidir (kimlik tespiti yapılmaz). Yaş tahmini yaklaşıktır; erişim kontrolü veya hukuki karar için kullanılmaz.
+          </div>
+        </article>
+      </section>
+
+      <!-- SCREEN 4: SYSTEM & MODULE READINESS (NEW VISIBLE SCREEN) -->
+      <section id="systemSection" class="screen d-none" aria-labelledby="systemHeading">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <h2 id="systemHeading" class="section-title">Sistem ve modül hazırlık durumları</h2>
+              <p id="systemSubtext" class="format-hint system-subtext">
+                Tüm analiz modüllerinin canlı çalışma ve yüklenme durumu (`GET /health` · `GET /api/modules`).
+              </p>
+            </div>
+            <div class="pill-group">
+              <span id="modulesSummaryBadge" class="status-pill status-neutral">Yükleniyor...</span>
+              <button id="refreshStatusBtn" type="button" class="btn btn-sm btn-secondary">
+                Durumu Yenile
+              </button>
+            </div>
+          </div>
+
+          <div class="system-meta-bar">
+            <span class="meta-chip" id="versionFooter">Sürüm yükleniyor...</span>
+            <span class="meta-chip" id="systemOverallChip">Genel durum: kontrol ediliyor</span>
+          </div>
+
+          <div id="moduleStatusBar" class="module-status-grid"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="app-footer">
+    <div class="container footer-inner">
+      <p class="footer-privacy">
+        Gizlilik: Yüklenen görüntüler varsayılan olarak saklanmaz, diske kaydedilmez ve harici servislere gönderilmez.
+      </p>
+      <p class="footer-note">
+        Sonuçlar kesin gerçeklik, kimlik veya yaş kanıtı değildir.
+      </p>
     </div>
   </footer>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=10"></script>
 </body>
 </html>
