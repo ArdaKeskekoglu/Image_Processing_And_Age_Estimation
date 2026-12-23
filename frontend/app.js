@@ -1045,5 +1045,5 @@
   });
 
   applyRoute();
-  loadSystemStatus();
+  void loadSystemStatus();
 })();
