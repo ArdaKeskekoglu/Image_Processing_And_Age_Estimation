@@ -255,3 +255,46 @@ def test_factory_protocol_and_package_export_isolation() -> None:
     # K2 activation: both factory functions are exported from backend.forgery.__init__
     assert callable(getattr(forgery_pkg, "create_classical_analyzer", None))
     assert callable(getattr(forgery_pkg, "create_ai_analyzers", None))
+
+
+def test_horizontally_mirrored_copy_move_region_detected() -> None:
+    img = _make_base_scene(760, 520, seed=18)
+    src_box = (40, 120, 230, 320)
+    _stamp_rich_patch(img, src_box, seed=28)
+
+    flipped = img.crop(src_box).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    dst_origin = (510, 130)
+    img.paste(flipped, dst_origin)
+    dst_box = (dst_origin[0], dst_origin[1], dst_origin[0] + 190, dst_origin[1] + 200)
+
+    raw, info = _encode(img, "PNG")
+    result = create_classical_analyzer().analyze(raw, info)
+
+    assert result.status == ModuleStatus.OK
+    assert result.algorithm == "SIFT"
+    assert len(result.findings) >= 2
+    assert "aynalanmış copy-paste" in (result.message or "").lower()
+    bboxes = [f.bbox for f in result.findings if f.bbox is not None]
+    assert any(_overlaps(b, src_box) for b in bboxes)
+    assert any(_overlaps(b, dst_box) for b in bboxes)
+
+
+def test_vertically_mirrored_copy_move_region_detected() -> None:
+    img = _make_base_scene(760, 560, seed=19)
+    src_box = (50, 40, 240, 230)
+    _stamp_rich_patch(img, src_box, seed=29)
+
+    flipped = img.crop(src_box).transpose(Image.Transpose.FLIP_TOP_BOTTOM)
+    dst_origin = (470, 310)
+    img.paste(flipped, dst_origin)
+    dst_box = (dst_origin[0], dst_origin[1], dst_origin[0] + 190, dst_origin[1] + 190)
+
+    raw, info = _encode(img, "PNG")
+    result = create_classical_analyzer().analyze(raw, info)
+
+    assert result.status == ModuleStatus.OK
+    assert len(result.findings) >= 2
+    assert "copy-paste" in (result.message or "").lower()
+    bboxes = [f.bbox for f in result.findings if f.bbox is not None]
+    assert any(_overlaps(b, src_box) for b in bboxes)
+    assert any(_overlaps(b, dst_box) for b in bboxes)

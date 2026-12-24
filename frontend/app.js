@@ -462,18 +462,33 @@
       failedModels.length > 0 ||
       data.person_count === null ||
       data.person_count === undefined;
-    const hasAlert = findingsCount > 0 || highAi || metadata.tag_state === "found" || hasMismatchWarning;
+    const hasCopyPaste = findingsCount > 0;
+    const isMirroredCopyPaste =
+      hasCopyPaste && String(classical.message || "").toLowerCase().includes("aynalanmış");
+    const hasAlert = hasCopyPaste || highAi || metadata.tag_state === "found" || hasMismatchWarning;
 
     el.overallStatusDot.className = "status-dot";
     if (hasAlert) {
       el.overallStatusDot.classList.add("dot-uncertain");
-      el.overallStatusLabel.textContent = "Dikkat edilmesi gereken bulgu";
-      el.overallHeadline.textContent = hasMismatchWarning
-        ? "Uzantı-içerik uyuşmazlığı veya incelemeye değer bulgu tespit edildi"
-        : "İncelenmeye değer bazı işaretler bulundu";
-      el.overallSubtext.textContent = hasFailure
-        ? "Bazı kontroller tamamlanamadı; mevcut sonuçları ve uyarıları aşağıda görebilirsiniz."
-        : "Uyarıları inceleyip ilgili kategori satırına tıklayarak ayrıntılara geçebilirsiniz.";
+      if (hasCopyPaste) {
+        el.overallStatusLabel.textContent = isMirroredCopyPaste
+          ? "Aynalanmış Copy-Paste Bulgusu"
+          : "Copy-Paste (Kopyala-Yapıştır) Bulgusu";
+        el.overallHeadline.textContent = isMirroredCopyPaste
+          ? "Aynalanmış copy-paste (kopyala-yapıştır) belirtisi tespit edildi"
+          : "Copy-paste (kopyala-yapıştır) belirtisi tespit edildi";
+        const extraAiNote = highAi ? " AI modelleri de ek sentetik sinyal üretti." : "";
+        el.overallSubtext.textContent =
+          `SIFT görsel karşılaştırma ${findingsCount} şüpheli kopya bölge saptadı.${extraAiNote} İşaretli bölgeleri görmek için 'Görsel karşılaştırma' satırına tıklayın.`;
+      } else {
+        el.overallStatusLabel.textContent = "Dikkat edilmesi gereken bulgu";
+        el.overallHeadline.textContent = hasMismatchWarning
+          ? "Uzantı-içerik uyuşmazlığı veya incelemeye değer bulgu tespit edildi"
+          : "İncelenmeye değer bazı işaretler bulundu";
+        el.overallSubtext.textContent = hasFailure
+          ? "Bazı kontroller tamamlanamadı; mevcut sonuçları ve uyarıları aşağıda görebilirsiniz."
+          : "Uyarıları inceleyip ilgili kategori satırına tıklayarak ayrıntılara geçebilirsiniz.";
+      }
     } else if (hasFailure) {
       el.overallStatusDot.classList.add("dot-error");
       el.overallStatusLabel.textContent = "Kısmi sonuç";
@@ -576,9 +591,14 @@
       pillText = "Belirsiz";
       summaryText = `${algoPrefix}Yetersiz özellik noktası veya doku nedeniyle kesin sonuca varılamadı.`;
     } else if (findings.length > 0) {
+      const isMirrored = String(classical.message || "").toLowerCase().includes("aynalanmış");
       pillStatus = "uncertain";
-      pillText = `${findings.length} bölge`;
-      summaryText = `${algoPrefix}Kopyala-yapıştır manipülasyonuna benzeyen ${findings.length} şüpheli bölge tespit edildi.`;
+      pillText = isMirrored
+        ? `Aynalı Copy-Paste (${findings.length} bölge)`
+        : `Copy-Paste (${findings.length} bölge)`;
+      summaryText = isMirrored
+        ? `${algoPrefix}Aynalanmış copy-paste (kopyala-yapıştır) tespit edildi (${findings.length} şüpheli bölge).`
+        : `${algoPrefix}Copy-paste (kopyala-yapıştır) tespit edildi (${findings.length} şüpheli bölge).`;
     }
 
     applyStatusPill(el.classicalStatus, pillStatus, pillText);

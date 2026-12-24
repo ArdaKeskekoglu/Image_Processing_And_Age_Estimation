@@ -147,6 +147,7 @@ def _build_pair_findings(
     dst_work_bbox: tuple[float, float, float, float],
     loaded: LoadedImage,
     max_region_pairs: int,
+    is_mirrored: bool = False,
 ) -> list[ClassicalFinding]:
     """Convert one verified working-space copy-move pair into two ClassicalFinding items."""
     src_orig_bbox = map_bbox_to_original(src_work_bbox, loaded)
@@ -156,10 +157,11 @@ def _build_pair_findings(
         2,
     )
     pair_label = f"Çift #{pair_index}" if max_region_pairs > 1 else "Çift"
+    kind = "aynalanmış copy-paste (kopyala-yapıştır)" if is_mirrored else "copy-paste (kopyala-yapıştır)"
     return [
         ClassicalFinding(
             description=(
-                f"SIFT geometrik tutarlı kopya bölge {pair_label}-A "
+                f"SIFT geometrik tutarlı {kind} bölge {pair_label}-A "
                 f"({inlier_count} RANSAC inlier eşleşmesi; tekrarlayan doğal "
                 "dokularla karışabilir, kesin sahtecilik kanıtı değildir)."
             ),
@@ -169,7 +171,7 @@ def _build_pair_findings(
         ),
         ClassicalFinding(
             description=(
-                f"SIFT geometrik tutarlı kopya bölge {pair_label}-B "
+                f"SIFT geometrik tutarlı {kind} bölge {pair_label}-B "
                 f"({inlier_count} RANSAC inlier eşleşmesi; "
                 f"{pair_label}-A ile eşleşen olası kopya alan)."
             ),
@@ -178,6 +180,182 @@ def _build_pair_findings(
             confidence=confidence,
         ),
     ]
+
+
+def _bbox_iou(
+    box_a: tuple[float, float, float, float],
+    box_b: tuple[float, float, float, float],
+) -> float:
+    """Compute Intersection-over-Union between two bounding boxes."""
+    ix1 = max(box_a[0], box_b[0])
+    iy1 = max(box_a[1], box_b[1])
+    ix2 = min(box_a[2], box_b[2])
+    iy2 = min(box_a[3], box_b[3])
+    if ix2 <= ix1 or iy2 <= iy1:
+        return 0.0
+    inter = (ix2 - ix1) * (iy2 - iy1)
+    area_a = max(0.0, (box_a[2] - box_a[0]) * (box_a[3] - box_a[1]))
+    area_b = max(0.0, (box_b[2] - box_b[0]) * (box_b[3] - box_b[1]))
+    union = area_a + area_b - inter
+    return (inter / union) if union > 0.0 else 0.0
+
+
+def _is_valid_mirror_affine(matrix: np.ndarray) -> bool:
+    """Validate that a 2x3 affine transform is a well-conditioned mirror reflection (det < 0)."""
+    linear = np.asarray(matrix, dtype=np.float64)[:, :2]
+    if float(np.linalg.det(linear)) >= 0.0:
+        return False
+    singular_vals = np.linalg.svd(linear, compute_uv=False)
+    s_max, s_min = float(singular_vals[0]), float(singular_vals[1])
+    if s_min < 0.40 or s_max > 2.50:
+        return False
+    return (s_max / s_min) <= 1.35
+
+
+def _filter_mirror_matches(
+    keypoints: tuple,
+    flipped_keypoints: tuple,
+    knn_matches: list,
+    *,
+    work_width: int,
+    min_spatial_dist: float,
+    ratio_threshold: float,
+) -> list[tuple[tuple[float, float], tuple[float, float], float]]:
+    """Filter Lowe-ratio-verified mirror matches and deduplicate symmetric A<->B pairs."""
+    dedup: dict[tuple[int, int, int, int], tuple[tuple[float, float], tuple[float, float], float]] = {}
+    for q_idx, candidates in enumerate(knn_matches):
+        if len(candidates) < 2:
+            continue
+        best, second = candidates[0], candidates[1]
+        if second.distance <= 0.0 or best.distance >= ratio_threshold * second.distance:
+            continue
+
+        qx, qy = keypoints[q_idx].pt
+        fx, fy = flipped_keypoints[best.trainIdx].pt
+        tx = (float(work_width) - 1.0) - float(fx)
+        ty = float(fy)
+        if math.hypot(qx - tx, qy - ty) < min_spatial_dist:
+            continue
+
+        p_left, p_right = ((float(qx), float(qy)), (tx, ty)) if (qx, qy) <= (tx, ty) else ((tx, ty), (float(qx), float(qy)))
+        key = (
+            round(p_left[0] / 3.0),
+            round(p_left[1] / 3.0),
+            round(p_right[0] / 3.0),
+            round(p_right[1] / 3.0),
+        )
+        dist = float(best.distance)
+        prev = dedup.get(key)
+        if prev is None or dist < prev[2]:
+            dedup[key] = (p_left, p_right, dist)
+
+    return [dedup[k] for k in sorted(dedup.keys())]
+
+
+def _extract_mirror_findings(
+    *,
+    cv2_mod,
+    sift_detector,
+    keypoints: tuple,
+    descriptors: np.ndarray,
+    loaded: LoadedImage,
+    min_spatial_dist: float,
+    cfg: SiftCopyMoveConfig,
+    started: float,
+    max_pairs_remaining: int,
+    start_pair_index: int,
+) -> tuple[list[ClassicalFinding], int, int, bool]:
+    """Detect horizontally/vertically mirrored copy-move regions via flipped-image SIFT + RANSAC."""
+    if max_pairs_remaining <= 0:
+        return [], 0, 0, False
+    if (time.perf_counter() - started) > cfg.time_budget_seconds:
+        return [], 0, 0, True
+
+    flipped_gray = cv2_mod.flip(loaded.gray, 1)
+    flipped_kps, flipped_desc = sift_detector.detectAndCompute(flipped_gray, None)
+    if flipped_kps is None or flipped_desc is None or len(flipped_desc) < 2:
+        return [], 0, 0, False
+
+    knn_mirror = cv2_mod.BFMatcher(cv2_mod.NORM_L2, crossCheck=False).knnMatch(
+        descriptors, flipped_desc, k=2
+    )
+    remaining_pairs = _filter_mirror_matches(
+        keypoints,
+        flipped_kps,
+        knn_mirror,
+        work_width=loaded.work_width,
+        min_spatial_dist=min_spatial_dist,
+        ratio_threshold=cfg.ratio_threshold,
+    )
+
+    findings: list[ClassicalFinding] = []
+    total_inliers = 0
+    found_pairs = 0
+
+    while (
+        found_pairs < max_pairs_remaining
+        and len(remaining_pairs) >= cfg.min_matches_for_geometry
+    ):
+        if (time.perf_counter() - started) > cfg.time_budget_seconds:
+            return findings, found_pairs, total_inliers, not findings
+
+        src_pts = np.array([p[0] for p in remaining_pairs], dtype=np.float32)
+        dst_pts = np.array([p[1] for p in remaining_pairs], dtype=np.float32)
+        matrix, inlier_mask = cv2_mod.estimateAffine2D(
+            src_pts,
+            dst_pts,
+            method=cv2_mod.RANSAC,
+            ransacReprojThreshold=cfg.ransac_reproj_threshold,
+            maxIters=2000,
+            confidence=0.99,
+        )
+        if matrix is None or inlier_mask is None:
+            break
+
+        inliers = inlier_mask.ravel().astype(bool)
+        inlier_count = int(np.sum(inliers))
+        inlier_ratio = inlier_count / float(len(remaining_pairs))
+        if inlier_count < cfg.min_inliers or inlier_ratio < cfg.min_inlier_ratio:
+            break
+
+        inlier_src = src_pts[inliers]
+        inlier_dst = dst_pts[inliers]
+        remaining_pairs = [
+            pair for pair, is_inlier in zip(remaining_pairs, inliers) if not is_inlier
+        ]
+
+        if not _is_valid_mirror_affine(matrix):
+            continue
+
+        centroid_dist = float(math.hypot(*(np.mean(inlier_src, axis=0) - np.mean(inlier_dst, axis=0))))
+        src_work_bbox = _points_to_bbox(inlier_src, loaded, cfg.bbox_padding_px)
+        dst_work_bbox = _points_to_bbox(inlier_dst, loaded, cfg.bbox_padding_px)
+        src_span = max(src_work_bbox[2] - src_work_bbox[0], src_work_bbox[3] - src_work_bbox[1])
+        dst_span = max(dst_work_bbox[2] - dst_work_bbox[0], dst_work_bbox[3] - dst_work_bbox[1])
+        if (
+            centroid_dist < min_spatial_dist
+            or src_span < cfg.min_region_span_px
+            or dst_span < cfg.min_region_span_px
+            or _bbox_iou(src_work_bbox, dst_work_bbox) >= 0.50
+        ):
+            continue
+
+        found_pairs += 1
+        total_inliers += inlier_count
+        findings.extend(
+            _build_pair_findings(
+                pair_index=start_pair_index + found_pairs,
+                inlier_count=inlier_count,
+                inlier_ratio=inlier_ratio,
+                src_work_bbox=src_work_bbox,
+                dst_work_bbox=dst_work_bbox,
+                loaded=loaded,
+                max_region_pairs=cfg.max_region_pairs,
+                is_mirrored=True,
+            )
+        )
+
+    return findings, found_pairs, total_inliers, False
 
 
 def _extract_geometric_findings(
@@ -301,9 +479,8 @@ class SiftCopyMoveAnalyzer:
                 error_detail=f"{type(exc).__name__}: {exc}",
             )
 
-        keypoints, descriptors = cv2.SIFT_create(nfeatures=cfg.max_features).detectAndCompute(
-            loaded.gray, None
-        )
+        sift_detector = cv2.SIFT_create(nfeatures=cfg.max_features)
+        keypoints, descriptors = sift_detector.detectAndCompute(loaded.gray, None)
         kp_count = len(keypoints) if keypoints is not None else 0
 
         if kp_count < cfg.min_keypoints or descriptors is None or len(descriptors) < cfg.min_keypoints:
@@ -316,7 +493,7 @@ class SiftCopyMoveAnalyzer:
                 message=(
                     f"Yetersiz özellik noktası ({kp_count} < {cfg.min_keypoints}). "
                     "Görüntü çok düz, bulanık veya düşük dokulu olduğundan klasik "
-                    "kopyala-yapıştır (copy-move) analizi belirsiz sonuç verdi."
+                    "copy-paste (kopyala-yapıştır) analizi belirsiz sonuç verdi."
                 ),
             )
 
@@ -345,39 +522,56 @@ class SiftCopyMoveAnalyzer:
         )
         candidate_match_count = len(filtered_pairs)
 
-        if candidate_match_count < cfg.min_matches_for_geometry:
-            return ClassicalResult(
-                status=ModuleStatus.OK,
-                findings=[],
-                algorithm=self.algorithm_name,
-                keypoint_count=kp_count,
-                match_count=candidate_match_count,
-                message=(
-                    "Geometrik olarak tutarlı kopyala-yapıştır (copy-move) bulgusu tespit "
-                    "edilmedi. Bu sonuç görüntünün kesin olarak gerçek olduğu kanıtı değildir."
-                ),
+        findings: list[ClassicalFinding] = []
+        std_pairs = 0
+        std_inliers = 0
+        if candidate_match_count >= cfg.min_matches_for_geometry:
+            findings, std_pairs, std_inliers, timed_out = _extract_geometric_findings(
+                cv2_mod=cv2,
+                keypoints=keypoints,
+                filtered_pairs=filtered_pairs,
+                loaded=loaded,
+                min_spatial_dist=min_spatial_dist,
+                cfg=cfg,
+                started=started,
             )
+            if timed_out:
+                return ClassicalResult(
+                    status=ModuleStatus.UNCERTAIN,
+                    findings=[],
+                    algorithm=self.algorithm_name,
+                    keypoint_count=kp_count,
+                    match_count=candidate_match_count,
+                    message="Klasik SIFT analizi geometrik doğrulama sırasında zaman bütçesine ulaştı.",
+                )
 
-        findings, pair_index, total_inliers, timed_out = _extract_geometric_findings(
+        mirror_findings, mirror_pairs, mirror_inliers, mirror_timed_out = _extract_mirror_findings(
             cv2_mod=cv2,
+            sift_detector=sift_detector,
             keypoints=keypoints,
-            filtered_pairs=filtered_pairs,
+            descriptors=descriptors,
             loaded=loaded,
             min_spatial_dist=min_spatial_dist,
             cfg=cfg,
             started=started,
+            max_pairs_remaining=cfg.max_region_pairs - std_pairs,
+            start_pair_index=std_pairs,
         )
-        if timed_out:
+        if mirror_timed_out and not findings:
             return ClassicalResult(
                 status=ModuleStatus.UNCERTAIN,
                 findings=[],
                 algorithm=self.algorithm_name,
                 keypoint_count=kp_count,
                 match_count=candidate_match_count,
-                message="Klasik SIFT analizi geometrik doğrulama sırasında zaman bütçesine ulaştı.",
+                message="Klasik SIFT analizi aynalanmış bölge doğrulaması sırasında zaman bütçesine ulaştı.",
             )
 
-        if not findings:
+        all_findings = findings + mirror_findings
+        total_pairs = std_pairs + mirror_pairs
+        total_inliers = std_inliers + mirror_inliers
+
+        if not all_findings:
             return ClassicalResult(
                 status=ModuleStatus.OK,
                 findings=[],
@@ -385,20 +579,30 @@ class SiftCopyMoveAnalyzer:
                 keypoint_count=kp_count,
                 match_count=candidate_match_count,
                 message=(
-                    "Aday özellik eşleşmeleri yeterli geometrik tutarlılık eşiğine ulaşmadı; "
-                    "kopyala-yapıştır bulgusu raporlanmadı. Bu sonuç gerçeklik kanıtı değildir."
+                    "Geometrik olarak tutarlı copy-paste (kopyala-yapıştır) bulgusu tespit "
+                    "edilmedi. Bu sonuç görüntünün kesin olarak gerçek olduğu kanıtı değildir."
                 ),
+            )
+
+        if mirror_pairs > 0 and std_pairs == 0:
+            summary_prefix = (
+                f"Aynalanmış copy-paste (kopyala-yapıştır) belirtisi tespit edildi: "
+                f"SIFT analizi {total_pairs} adet geometrik olarak tutarlı aynalanmış kopya bölge çifti saptadı "
+            )
+        else:
+            summary_prefix = (
+                f"Copy-paste (kopyala-yapıştır) belirtisi tespit edildi: "
+                f"SIFT analizi {total_pairs} adet geometrik olarak tutarlı kopyala-yapıştır bölge çifti saptadı "
             )
 
         return ClassicalResult(
             status=ModuleStatus.OK,
-            findings=findings,
+            findings=all_findings,
             algorithm=self.algorithm_name,
             keypoint_count=kp_count,
             match_count=total_inliers,
             message=(
-                f"SIFT analizi {pair_index} adet geometrik olarak tutarlı kopyala-yapıştır "
-                f"(copy-move) bölge çifti saptadı (toplam {total_inliers} RANSAC inlier eşleşmesi). "
+                f"{summary_prefix}(toplam {total_inliers} RANSAC inlier eşleşmesi). "
                 "Sonuç kesin sahtecilik kanıtı değildir; görsel inceleme önerilir."
             ),
         )

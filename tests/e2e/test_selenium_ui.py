@@ -335,3 +335,40 @@ def test_e2e_mobile_responsive_layout_and_clear_reset(
     _wait_visible(browser, "uploadSection")
     assert "d-none" in browser.find_element(By.ID, "reportSection").get_attribute("class")
     assert not browser.find_element(By.ID, "analyzeBtn").is_enabled()
+
+
+def test_e2e_mirrored_copy_paste_displays_copy_paste_verdict(
+    browser: webdriver.Remote, live_server_url: str, tmp_path: Path
+) -> None:
+    import numpy as np
+    from PIL import ImageDraw
+
+    rng = np.random.default_rng(771)
+    arr = rng.integers(35, 220, size=(420, 640, 3), dtype=np.uint8)
+    img = Image.fromarray(arr, mode="RGB")
+    draw = ImageDraw.Draw(img)
+    src_box = (30, 90, 210, 290)
+    for idx in range(16):
+        px = int(rng.integers(42, 185))
+        py = int(rng.integers(102, 265))
+        col = tuple(int(c) for c in rng.integers(10, 250, size=3))
+        if idx % 2 == 0:
+            draw.rectangle((px, py, px + 14, py + 14), fill=col, outline=(255, 255, 255))
+        else:
+            draw.ellipse((px, py, px + 14, py + 14), fill=col, outline=(0, 0, 0))
+    draw.line((40, 270, 195, 105), fill=(250, 20, 20), width=3)
+    flipped = img.crop(src_box).transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+    img.paste(flipped, (410, 100))
+
+    cm_path = tmp_path / "e2e_mirror_copypaste.png"
+    img.save(cm_path, format="PNG")
+
+    browser.set_window_size(1280, 900)
+    browser.get(live_server_url)
+    _upload_and_analyze(browser, cm_path)
+
+    _wait_visible(browser, "reportSection")
+    headline = browser.find_element(By.ID, "overallHeadline").text.lower()
+    assert "copy-paste" in headline
+    pill = browser.find_element(By.ID, "listClassicalPill").text.lower()
+    assert "copy-paste" in pill

@@ -30,7 +30,10 @@ from backend.forgery.ai_detectors import (
 from backend.forgery.classical_sift import (
     SiftCopyMoveAnalyzer,
     SiftCopyMoveConfig,
+    _bbox_iou,
+    _filter_mirror_matches,
     _filter_non_self_matches,
+    _is_valid_mirror_affine,
     _points_to_bbox,
 )
 from backend.forgery.image_loader import LoadedImage
@@ -239,3 +242,48 @@ def test_wb_sift_ransac_none_and_small_span_and_loop_timeout_branches() -> None:
         ).analyze(raw, info)
     assert res_loop_timeout.status == ModuleStatus.UNCERTAIN
     assert res_loop_timeout.findings == []
+
+
+def test_wb_mirror_affine_validation_iou_and_filter_guards() -> None:
+    # _bbox_iou edge cases
+    assert _bbox_iou((0.0, 0.0, 10.0, 10.0), (20.0, 20.0, 30.0, 30.0)) == 0.0
+    assert _bbox_iou((0.0, 0.0, 10.0, 10.0), (0.0, 0.0, 10.0, 10.0)) == pytest.approx(1.0)
+    assert _bbox_iou((0.0, 0.0, 10.0, 10.0), (5.0, 0.0, 15.0, 10.0)) == pytest.approx(1.0 / 3.0)
+
+    # _is_valid_mirror_affine: positive det (rotation) rejected; pure reflection accepted
+    rot = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+    mirror = np.array([[-1.0, 0.0, 500.0], [0.0, 1.0, 0.0]], dtype=np.float32)
+    too_small = np.array([[-0.2, 0.0, 100.0], [0.0, 0.2, 0.0]], dtype=np.float32)
+    sheared = np.array([[-2.0, 0.0, 100.0], [0.0, 0.8, 0.0]], dtype=np.float32)
+    assert _is_valid_mirror_affine(rot) is False
+    assert _is_valid_mirror_affine(mirror) is True
+    assert _is_valid_mirror_affine(too_small) is False
+    assert _is_valid_mirror_affine(sheared) is False
+
+    # _filter_mirror_matches dedup + ratio + spatial distance branches
+    kp_orig = (
+        SimpleNamespace(pt=(50.0, 100.0)),
+        SimpleNamespace(pt=(349.0, 100.0)),
+        SimpleNamespace(pt=(200.0, 100.0)),
+    )
+    # work_width=400 -> flipped x=50 maps back to x=349; flipped x=349 maps back to x=50
+    kp_flip = (
+        SimpleNamespace(pt=(50.0, 100.0)),   # -> orig (349, 100)
+        SimpleNamespace(pt=(349.0, 100.0)),  # -> orig (50, 100)
+        SimpleNamespace(pt=(199.0, 100.0)),  # -> orig (200, 100) (too close to orig[2])
+    )
+    knn = [
+        [SimpleNamespace(trainIdx=0, distance=12.0), SimpleNamespace(trainIdx=1, distance=50.0)],  # accepted
+        [SimpleNamespace(trainIdx=1, distance=8.0), SimpleNamespace(trainIdx=0, distance=50.0)],   # reverse, smaller dist -> wins dedup
+        [SimpleNamespace(trainIdx=2, distance=5.0), SimpleNamespace(trainIdx=0, distance=50.0)],   # distance 0 < min_spatial_dist -> skipped
+    ]
+    pairs = _filter_mirror_matches(
+        kp_orig,
+        kp_flip,
+        knn,
+        work_width=400,
+        min_spatial_dist=20.0,
+        ratio_threshold=0.75,
+    )
+    assert len(pairs) == 1
+    assert pairs[0][2] == 8.0
